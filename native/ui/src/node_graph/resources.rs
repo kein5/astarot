@@ -276,7 +276,7 @@ impl NodeGraphViewState {
             // By its name: it comes in after the buttons under it, which keep the keyboard.
             ui.key("breakdown", |ui| card(ui, theme, &tr!(words::BREAKDOWN, name = name).to_string(), !uses.is_empty() && !workflow_running, |ui| {
                 let ruler = data.as_ref().map(|data| Ruler::own(data, resource));
-                open = breakdown(ui, theme, uses, ruler.as_ref());
+                open = breakdown(ui, theme, uses, ruler.as_ref(), workflow_running);
                 if uses.is_empty() {
                     segal_cpui::view!(ui, theme, {
                         <text class="w-full text-description text-muted">{words::NONE.to_string()}</text>
@@ -289,6 +289,7 @@ impl NodeGraphViewState {
             ui.key("plugin-limits", |ui| {
                 card(ui, theme, &words::PLUGIN_LIMITS_HEADING.to_string(), false, |ui| {
                     let small = theme.typography.description;
+                    let p = theme.palette;
                     let serial = tr!(
                         words::PLUGIN_LIMITS_SERIAL,
                         depth = plugin_summary.max_serial_depth,
@@ -301,14 +302,25 @@ impl NodeGraphViewState {
                         stage_sec = plugin_summary.stage_timeout_ms / 1000
                     )
                     .to_string();
-                    segal_cpui::view!(ui, theme, {
-                        <text class="w-full text-body">{serial}</text>
-                        <text class="w-full text-body">{timeout}</text>
+                    ui.flow().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                        for pill in [serial, timeout] {
+                            ui.row()
+                                .px(theme.spacing.small)
+                                .py(3.0)
+                                .bg(p.surface_elevated)
+                                .border(1.0, p.border)
+                                .rounded(theme.radii.control)
+                                .children(|ui| {
+                                    ui.text(pill).text_size(small).text_color(p.text);
+                                });
+                        }
+                        crate::resources_page::quiet_line_with_hint(
+                            ui,
+                            theme,
+                            &text::STATE_UNMEASURED.to_string(),
+                            &words::PLUGIN_LIMITS_UNMEASURED.to_string(),
+                        );
                     });
-                    ui.text(words::PLUGIN_LIMITS_UNMEASURED.to_string())
-                        .w_fill()
-                        .text_size(small)
-                        .text_color(theme.palette.description_text);
                 });
             });
         }
@@ -329,7 +341,7 @@ impl NodeGraphViewState {
 }
 
 /// One line for each model, relative to the largest shown estimate. Returns the node to open.
-fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&Ruler>) -> Option<String> {
+fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&Ruler>, workflow_running: bool) -> Option<String> {
     let p = theme.palette;
     let scale = theme.ui_scaling_percent as f32 / 100.;
     let small = theme.typography.description;
@@ -338,6 +350,8 @@ fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&R
     let said = |state: State| match state {
         State::Running => words::RUNNING.to_string(),
         State::Held => words::HELD.to_string(),
+        // When the workflow itself is off, avoid repeating "Stopped" on every row.
+        State::Stopped if !workflow_running => String::new(),
         State::Stopped => words::STOPPED.to_string(),
     };
     let displayed = |each: &Use| {
@@ -346,7 +360,13 @@ fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&R
     };
     let largest = uses.iter().map(displayed).max().unwrap_or(0).max(1);
     // The bars end at one place, whatever the rows say.
-    let state_width = uses.iter().map(|each| ui.font_system().measure(Font::ui(small), &said(each.state)).ceil() + 1.).fold(0., f32::max);
+    let state_width = uses
+        .iter()
+        .map(|each| {
+            let label = said(each.state);
+            if label.is_empty() { 0. } else { ui.font_system().measure(Font::ui(small), &label).ceil() + 1. }
+        })
+        .fold(0., f32::max);
     segal_cpui::view!(ui, theme, {
         <col class="w-full gap-xs">
             {
@@ -392,9 +412,15 @@ fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&R
                         });
                     };
                     let state = |ui: &mut Ui<'_>| {
+                        if state_width <= 0. {
+                            return;
+                        }
+                        let label = said(each.state);
                         let tint = if each.state == State::Held { p.state_warning } else { p.secondary_text };
                         ui.column().w(state_width).children(|ui| {
-                            ui.text(said(each.state)).text_size(small).text_color(tint).truncate();
+                            if !label.is_empty() {
+                                ui.text(label).text_size(small).text_color(tint).truncate();
+                            }
                         });
                     };
                     let figure = |ui: &mut Ui<'_>| {
@@ -408,6 +434,7 @@ fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&R
                     let mut button = |ui: &mut Ui<'_>| {
                         let label = tr!(words::OPEN_NODE, name = title.clone()).to_string();
                         let button = crate::setting_rows::text_link_labeled(ui, theme, &words::OPEN.to_string(), &label, None);
+                        ui.tooltip(&button, &label);
                         if button.clicked() {
                             open = Some(each.node.clone());
                         }

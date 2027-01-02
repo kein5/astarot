@@ -271,10 +271,16 @@ pub(super) fn show(ui: &mut Ui<'_>, theme: &SegalTheme, tune: &Tune) -> Option<C
                     });
                 });
                 group(ui, theme, words::PRESET, |ui| {
-                    if let Some(name) = &tune.fixed {
-                        segal_cpui::components::state_chip(ui, theme, &tr!(words::PRESET_FIXED, name = name).to_string(), segal_cpui::ReadoutTone::Warning);
+                    if tune.fixed.is_some() {
+                        segal_cpui::components::state_chip(ui, theme, &words::PRESET_FIXED_BADGE.to_string(), segal_cpui::ReadoutTone::Warning);
                     }
                 }, tune.refusals[2].as_deref(), |ui| {
+                    if let Some(name) = &tune.fixed {
+                        ui.text(tr!(words::PRESET_FIXED, name = name))
+                            .w_fill()
+                            .text_size(12.)
+                            .text_color(theme.palette.secondary_text);
+                    }
                     for (tab, languages) in TABS.into_iter().zip(&tune.languages) {
                         if preset(ui, theme, tab, languages, tune.preset == tab, tune.fixed.is_none()) {
                             change.set(Some(Change::Preset(tab)));

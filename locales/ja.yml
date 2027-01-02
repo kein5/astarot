@@ -4863,9 +4863,10 @@ language_names:
 vr_pages:
   state_on: "オン"
   state_off: "オフ"
-  chat_first: "先にデスクトップで確認してください。設定の「{{page}}」で「{{setting}}」をオンにすると、ここでも切り替えられます。"
-  chat_node_first: "先にデスクトップで確認してください。ノードグラフで「{{name}}」をオンにして保存し、ワークフローを開始し直します。"
-  chat_not_used: "このワークフローはVRChatへ送りません。送るには、デスクトップのノードグラフで変えてください。"
+  chat_first: "先にデスクトップで確認してください。\n設定の「{{page}}」で「{{setting}}」をオンにすると、ここでも切り替えられます。"
+  chat_node_first: "先にデスクトップで確認してください。\nノードグラフで「{{name}}」をオンにして保存し、ワークフローを開始し直します。"
+  chat_not_used: "このワークフローはVRChatへ送りません。\n送るには、デスクトップのノードグラフで変えてください。"
+  stop_again_hint: "もう一度押すと停止します"
   captions_shown: "表示中"
   captions_hidden: "一時的に隠しています"
   captions_off: "字幕の表示はオフです"
@@ -4886,6 +4887,7 @@ vr_pages:
     reset: "位置を元に戻す"
     volume: "読み上げの音量"
     preset: "翻訳の言語プリセット"
+    preset_fixed_badge: "ワークフロー固定"
     preset_fixed: "「{{name}}」の言語プリセットは、デスクトップのノードグラフで変えられます。"
 node_graph:
     # サイドバーのリソースの画面（native/ui/src/node_graph/resources.rs）。
@@ -6087,6 +6089,7 @@ node_graph:
         template_name_too_long: "ワークフロー名は64文字以内にしてください。"
         template_name_invalid: "制御文字はワークフロー名に使えません。"
         template_create_button: "作成"
+        template_consent_badge: "要同意"
         template_caption_only_name: "字幕だけ"
         template_caption_only_flow: "マイク → 音声認識 → 翻訳 → 字幕オーバーレイ"
         template_caption_tts_name: "字幕と読み上げ"
