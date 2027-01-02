@@ -245,6 +245,7 @@ fn failure_reason(code: Option<&str>, provider: Option<&str>) -> Key {
     match code {
         Some("talk_unreachable") if provider == Some("vllm_omni") => text::errors_local::TALK_UNREACHABLE,
         Some("asr_capture_stream_create_failed" | "talk_microphone_failed") => text::errors::TALK_MICROPHONE_FAILED,
+        Some("talk_session_refused") if provider == Some("gemini") => text::errors_gemini::TALK_SESSION_REFUSED,
         Some("talk_key_required") if provider == Some("gemini") => text::START_NEEDS_GEMINI_KEY,
         Some(code) => Key::find(&format!("talk_ai.errors.{code}"))
             .filter(|key| key.variables().is_empty())
@@ -1740,6 +1741,16 @@ fn numbers<const N: usize>(saved: i64, choices: [i64; N], label: impl Fn(i64) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_gemini_setup_refusals_suggest_a_live_model() {
+        let refused = Some("talk_session_refused");
+        assert_eq!(failure_reason(refused, Some("gemini")), text::errors_gemini::TALK_SESSION_REFUSED);
+        for provider in [Some("openai"), Some("vllm_omni"), None] {
+            assert_eq!(failure_reason(refused, provider), text::errors::TALK_SESSION_REFUSED);
+        }
+        assert_eq!(failure_reason(Some("talk_key_refused"), Some("gemini")), text::errors::TALK_KEY_REFUSED);
+    }
 
     #[test]
     fn capture_failure_after_handshake_does_not_blame_the_server() {

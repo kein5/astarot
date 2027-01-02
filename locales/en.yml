@@ -3316,7 +3316,7 @@ talk_ai:
     key_gemini:
         label: "Gemini API key"
         desc: "The key for Gemini Live, from your Google account. It is kept apart from the other keys. A saved key is not shown on screen."
-    # Gemini Live's model (#1504): ASTAROT names none; the user enters one from Google's list of Live API models.
+    # Gemini Live's model (#1504): there is no default; the user enters one from Google's list of Live API models.
     gemini_model:
         label: "Gemini Live model"
         desc: "The name of a Gemini model that supports the Live API, as Google lists it (with or without \"models/\"). Gemini Live cannot start until one is entered."
@@ -3827,6 +3827,8 @@ talk_ai:
     # that is not running than a network that is down.
     errors_local:
         talk_unreachable: "Check that vLLM-Omni is running: nothing answered at the address. Then check the server address."
+    errors_gemini:
+        talk_session_refused: "Gemini Live rejected the settings. Check that \"Gemini Live model\" names a model that supports the Live API, such as gemini-live-1."
 
 # What the app uses of the PC now (#1924): the readout at the foot of the main window's rail and
 # its breakdown. The limit is a memory's size less what is left for VRChat and the other apps
