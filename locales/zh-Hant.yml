@@ -7,7 +7,7 @@ vrchat_presence:
     checking: "正在查詢 VRChat…"
     found: "已在本機找到啟用了 OSC 的 VRChat。"
     not_found: "未在本機找到啟用了 OSC 的 VRChat。"
-    not_found_hint: "請啟動 VRChat，開啟 Action Menu，將 Options → OSC 設為 Enabled。"
+    not_found_hint: "請啟動 VRChat，\n開啟 Action Menu，將 Options → OSC 設為 Enabled。"
     unknown: "目標是另一臺電腦，或尚未開始接收 OSC，無法檢查 VRChat。"
     osc_query_off: "關閉 OSCQuery 時無法檢查 VRChat。訊息仍會傳送。"
     sending_off: "已關閉向 VRChat 傳送訊息的功能。"
@@ -438,7 +438,7 @@ config_page:
             project_link_documents: "VRCT 文件"
             project_link_vrct_github: "原始 VRCT 儲存在 GitHub 上"
         summary: "語音辨識(ASR)、文字到語音(TTS)、語音變數(RVC)、聊天閱讀(OCR)和翻譯為VRChat在一個應用。"
-        fork_notice: "ASTAROT(以前是VRCT-VOX)是由 kein5 開發的 VRCT 的獨立式火柴。VRCT 不是正式的 請在 ASTAROT 問題上報告錯誤，並將問題、請求和聊天提交到官方 Discord 伺服器，而不是原始 VRCT 開發人員。"
+        fork_notice: "ASTAROT(以前是VRCT-VOX)是由 kein5 開發的 VRCT 的獨立式火柴。\n\nVRCT 不是正式的 請在 ASTAROT 問題上報告錯誤，並將問題、請求和聊天提交到官方 Discord 伺服器，而不是原始 VRCT 開發人員。"
         links:
             repository: "GitHub"
             releases: "釋放"
@@ -606,7 +606,7 @@ config_page:
         # An input of the realtime captions' own, kept from 0.8 and earlier (#1266 ★3). No page offers the choice now.
         realtime_mic_pointer:
             label: "實時介面麥克風"
-            desc: "您的 PC (speech.cpp) 上的語音辨識列出在以前版本中選擇的麥克風，而不是上面的麥克風。下次你開啟它，它列入到麥克風上方。"
+            desc: "您的 PC (speech.cpp) 上的語音辨識列出在以前版本中選擇的麥克風，而不是上面的麥克風。\n下次你開啟它，它列入到麥克風上方。"
             action: "使用此頁面的麥克風"
             # What speech recognition on your PC listens to now (#1510).
             in_use: "語音辨識列入：{{device}}"
@@ -615,7 +615,7 @@ config_page:
             unset: "尚未選擇的麥克風"
         realtime_speaker_pointer:
             label: "實時聽力"
-            desc: "您的 PC (speech.cpp) 上的語音辨識列入以前版本的字串中選擇的輸出，而不是上面的喇叭。下次你開啟它時，它將列入上面的喇叭。"
+            desc: "您的 PC (speech.cpp) 上的語音辨識列入以前版本的字串中選擇的輸出，而不是上面的喇叭。\n下次你開啟它時，它將列入上面的喇叭。"
             action: "使用此頁面的喇叭"
             # What speech recognition on your PC listens to now (#1510).
             in_use: "語音辨識列入：{{device}}"
@@ -629,7 +629,7 @@ config_page:
         label_device: "裝置"
         mic_host_device:
             label: "微型裝置"
-            desc: "語音辨識列入這個微軟，無論您使用的任何發動機。如果您在以前的版本中選擇了另一個麥克風，則在您的 PC (speech.cpp) 上列出語音辨識，直到您在下面的「實時麥克風」中更改。所選擇的微軟也是預設RVC輸入(從控制面板的語音變換器(RVC)中啟動RVC)。"
+            desc: "語音辨識列入這個微軟，無論您使用的任何發動機。\n如果您在以前的版本中選擇了另一個麥克風，則在您的 PC (speech.cpp) 上列出語音辨識，直到您在下面的「實時麥克風」中更改。\n所選擇的微軟也是預設RVC輸入(從控制面板的語音變換器(RVC)中啟動RVC)。"
             desc_pipewire: "在 Linux 上，此列表顯示 PipeWire 個輸入。選擇的微型是預設RVC輸入(從控制面板的語音變換器(RVC)轉換器開始RVC)。"
             disconnected: "所選擇的麥克風沒有連線，也無法識別。重新連線它，選擇另一個麥克風，或啟動自動選擇。"
         mic_dynamic_energy_threshold:
@@ -748,11 +748,11 @@ config_page:
 
         google_cloud_auth_key:
             label: "Google Cloud API 關鍵"
-            desc: "使用雲翻譯(基本)與您自己的Google Cloud專案。啟用雲翻譯 API 併為專案計算，然後插入 API 鍵。Google 會為您翻譯的字元付出您的專案費用。"
+            desc: "使用雲翻譯(基本)與您自己的Google Cloud專案。\n啟用雲翻譯 API 併為專案計算，然後插入 API 鍵。\nGoogle 會為您翻譯的字元付出您的專案費用。"
 
         papago_client_id:
             label: "Papago 客戶 ID"
-            desc: "使用 Papago 翻譯 NAVER 雲平臺與自己的帳戶。首先儲存客戶ID,然後儲存客戶秘密。Papago 翻譯韓語、英語、日語、中文和其他幾種語言；其他夫婦使用下載。"
+            desc: "使用 Papago 翻譯 NAVER 雲平臺與自己的帳戶。\n首先儲存客戶ID,然後儲存客戶秘密。\nPapago 翻譯韓語、英語、日語、中文和其他幾種語言；其他夫婦使用下載。"
             errors:
                 invalid: "客戶 ID 最多 256 個字元，沒有線路中斷。NAVER Cloud Platform 顯示的 ID 客戶端。"
         papago_auth_key:
@@ -804,7 +804,7 @@ config_page:
                 invalid: "請輸入以 http:// 或 https:// 開頭的 LM Studio 伺服器地址，例如 http://127.0.0.1:1234/v1."
         ollama_url:
             label: "Ollama URL"
-            desc: "本機或區域網內其他電腦上的 Ollama(例如 http://192.168.1.20:11434 或 http://studio.local:11434)。請在另一臺電腦上設定 Ollama 監聽網路連線 (OLLAMA_HOST=0.0.0.0)。"
+            desc: "本機或區域網內其他電腦上的 Ollama(例如 http://192.168.1.20:11434 或 http://studio.local:11434)。\n請在另一臺電腦上設定 Ollama 監聽網路連線 (OLLAMA_HOST=0.0.0.0)。"
             errors:
                 invalid: "請輸入以 http:// 或 https:// 開頭的 Ollama 地址，例如 http://localhost:11434."
         select_ollama_model:
@@ -813,12 +813,12 @@ config_page:
         section_label_llm_options: "LLM發動機被問及"
         llm_translation_temperature:
             label: "Temperature"
-            desc: "翻譯有多大變化。數值接近 0 時，同一句話的譯文相同。數值越大，用詞變化越多。翻譯建議設為 0 到 0.3。左空，沒有傳送，每個發動機保持自己的預設(0.7為Gemini)。一個沒有溫度的模型，如OpenAI的理性模型，再次被問及沒有一個。"
+            desc: "翻譯有多大變化。\n數值接近 0 時，同一句話的譯文相同。\n數值越大，用詞變化越多。\n翻譯建議設為 0 到 0.3。\n左空，沒有傳送，每個發動機保持自己的預設(0.7為Gemini)。\n一個沒有溫度的模型，如OpenAI的理性模型，再次被問及沒有一個。"
             errors:
                 invalid: "溫度範圍為 0 到 2，最多保留兩位小數，例如 0.3。留空則使用各引擎的預設值。"
         llm_translation_instructions:
             label: "附加指示"
-            desc: "LLM發動機即時加入。例如：「隨機翻譯，沒有榮譽」或「保留VRChat條語」。一行，最多500個字元。發動機只返回翻譯。此文字也傳送到發動機。"
+            desc: "LLM發動機即時加入。\n例如：「隨機翻譯，沒有榮譽」或「保留VRChat條語」。\n一行，最多500個字元。\n發動機只返回翻譯。\n此文字也傳送到發動機。"
             errors:
                 invalid: "附加指示是最多500個字元的單行，這就是{{count}}個字元。縮短它。"
         chatgpt_plan:
@@ -838,7 +838,7 @@ config_page:
             sign_in_required: "ChatGPT 第一次登入"
         external_cli:
             title: "外部 CLI (實驗)"
-            warning: "實驗特性。每次翻譯中執行一個單獨的 CLI 過程，在一個空白的臨時資料夾中執行一個最小的環境。ASTAROT 永遠不會閱讀或儲存 CLI 代幣。在允許之前，請檢查每個服務的條款。"
+            warning: "實驗特性。\n每次翻譯中執行一個單獨的 CLI 過程，在一個空白的臨時資料夾中執行一個最小的環境。\nASTAROT 永遠不會閱讀或儲存 CLI 代幣。\n在允許之前，請檢查每個服務的條款。"
             own_speech_note: "只翻譯自己的語音(麥克風和聊天)。其他人的言論和OCR從來沒有開始CLI過程。"
             consent_label: "同意試用外部 CLI 功能"
             preset_label: "CLI 預告片"
@@ -872,7 +872,7 @@ config_page:
         timing_title: "分割槽和Queue"
         mic_record_timeout:
             label: "微入口記錄時間"
-            desc: "最長的單一錄製，幾秒鐘。超過此時長的語音會分段處理。只要您連續說話，各段仍會合併成一條訊息。設為 0 表示不限時長。它不能長於時間表的句子。"
+            desc: "最長的單一錄製，幾秒鐘。\n超過此時長的語音會分段處理。\n只要您連續說話，各段仍會合併成一條訊息。\n設為 0 表示不限時長。\n它不能長於時間表的句子。"
         mic_phrase_timeout:
             label: "微入口句子 timeout"
             desc: "等待你最後一次語音之前的時間，在被聽到之前變成一個訊息，幾秒鐘。更短的時間會提前傳送。長時間在一個訊息中保持短暫的休息。一個訊息也結束後15秒的語音。"
@@ -882,11 +882,11 @@ config_page:
         # #1622: recognized microphone lines wait in the message box until the user sends them.
         mic_fast_translation:
             label: "微型語音翻譯早"
-            lead: "翻譯可以提前完成，但額外的語音辨識和翻譯增加處理負擔。如果詞語改變，你可能會等待更長時間的新翻譯。"
-            desc: "接下來的 Mic 輸入開始時，它會起作用。需要Qwen3-ASR 0.6B模型，350 ms的沉默和M2M100 418M的CPU。關閉線確認以使用此選項。"
+            lead: "翻譯可以提前完成，但額外的語音辨識和翻譯增加處理負擔。\n如果詞語改變，你可能會等待更長時間的新翻譯。"
+            desc: "接下來的 Mic 輸入開始時，它會起作用。\n• 需要Qwen3-ASR 0.6B模型，350 ms的沉默和M2M100 418M的CPU。\n• 關閉線確認以使用此選項。"
         mic_confirm_before_send:
             label: "在傳送之前檢查已識別的線條"
-            desc: "麥克風識別出的文字會放入控制面板的訊息輸入框。您可以像傳送打字輸入的內容一樣逐條傳送。在此之前不會翻譯、朗讀或傳送。噪聲和被詞語過濾器攔截的內容不會放入輸入框。"
+            desc: "麥克風識別出的文字會放入控制面板的訊息輸入框。\n您可以像傳送打字輸入的內容一樣逐條傳送。\n在此之前不會翻譯、朗讀或傳送。\n噪聲和被詞語過濾器攔截的內容不會放入輸入框。"
         mic_word_filter:
             remove_word: "{{word}} 取出"
             label: "微入口字過濾器"
@@ -897,7 +897,7 @@ config_page:
             list_empty: "沒有字被記錄。"
         speaker_record_timeout:
             label: "聽錄音時間"
-            desc: "最長的單曲錄製音訊喇叭，在幾秒鐘。超過此時長的語音會分段處理。只要語音持續，各段仍會合併成一條訊息。設為 0 表示不限時長。它不能長於時間表的句子。"
+            desc: "最長的單曲錄製音訊喇叭，在幾秒鐘。\n超過此時長的語音會分段處理。\n只要語音持續，各段仍會合併成一條訊息。\n設為 0 表示不限時長。\n它不能長於時間表的句子。"
         speaker_phrase_timeout:
             label: "聽句子 Timeout"
             desc: "等待最後一次語音之前，在被聽到之前，需要多長時間才能成為一秒鐘的訊息。更短的時間早點證明了。長時間在一個訊息中保持短暫的休息。一個訊息也結束後15秒的語音。"
@@ -949,7 +949,7 @@ config_page:
         whisper_filter:
             title: "Whisper 結果過濾"
             status: "微輸入 {{mic_logprob}} / {{mic_no_speech}} · 聽 {{speaker_logprob}} / {{speaker_no_speech}}"
-            desc: "使用 Groq Whisper, OpenAI Whisper (whisper-1) 和自定義 Whisper 伺服器。每個被認可的部分都為信心和沉默而得分，而邊界之外的部分則被推翻。其他發動機忽略了這些設定。"
+            desc: "使用 Groq Whisper, OpenAI Whisper (whisper-1) 和自定義 Whisper 伺服器。\n每個被認可的部分都為信心和沉默而得分，而邊界之外的部分則被推翻。\n其他發動機忽略了這些設定。"
             mic_avg_logprob:
                 label: "微型輸入信心"
                 desc: "一箇中間記錄機率低於這個值的部分被降低。接近0更嚴格。預設情況是 -0.8。"
@@ -1018,7 +1018,7 @@ config_page:
         section_label_desktop_overlay: "桌面標籤 Overlay"
         desktop_overlay:
             label: "在桌面上顯示字串"
-            desc: "將郵件登入的線條作為其他視窗上面的錄影，包括VRChat沒有耳機播放。你的自己的字(微型或打字)是藍色的，另一邊(聽或聊天閱讀)是紫色的。使用腹瀉模型，聽力感測器為每個聲音(A、B、...)具有標籤，每個聲音都有自己的顏色。點選透過介面到下面的視窗。直到你移動它們，螢幕上的膠囊會顯示在螢幕上，它保留了ASTAROT的主要視窗。"
+            desc: "將郵件登入的線條作為其他視窗上面的錄影，包括VRChat沒有耳機播放。\n你的自己的字(微型或打字)是藍色的，另一邊(聽或聊天閱讀)是紫色的。\n使用腹瀉模型，聽力感測器為每個聲音(A、B、...)具有標籤，每個聲音都有自己的顏色。\n點選透過介面到下面的視窗。\n直到你移動它們，螢幕上的膠囊會顯示在螢幕上，它保留了ASTAROT的主要視窗。"
         desktop_overlay_position:
             label: "被捕的出現"
             desc: "保持Ctrl並拖動捕捉，將它們移動到任何地方。選擇一個邊緣在這裡將他們轉向它。"
@@ -1077,7 +1077,7 @@ config_page:
             desc: "將從喇叭音訊傳輸到VRChat的聊天框。"
         vrchat_presence_check:
             label: "檢視您的 PC 上的 VRChat"
-            desc: "檢查本機是否執行了啟用 OSC 的 VRChat。未找到時，發出的訊息會標為「未找到 VRChat」。ASTAROT 無 VRChat 使用時，例如在 Discord 打電話時，將此關閉。訊息仍在傳送，而它已經關閉。"
+            desc: "檢查本機是否執行了啟用 OSC 的 VRChat。\n未找到時，發出的訊息會標為「未找到 VRChat」。\nASTAROT 無 VRChat 使用時，例如在 Discord 打電話時，將此關閉。\n訊息仍在傳送，而它已經關閉。"
         message_format_common:
             example_view:
                 legend: "色彩開關預覽"
@@ -1140,7 +1140,7 @@ config_page:
         source_language:
             auto: "自動(日本語、英語、中國語和拉丁語)"
             label: "源語言"
-            desc: "「自動」以單一模型閱讀日本語、英語、中國語和拉丁語寫作語言。Hangul、Cyrillic、Thailand、Arabic 和 Devanagari 需要一個單獨的模型，所以選擇這個指令碼。更改它在執行交換時，沒有重新啟動。目前，阿拉伯語的準確度很低。"
+            desc: "「自動」以單一模型閱讀日本語、英語、中國語和拉丁語寫作語言。\nHangul、Cyrillic、Thailand、Arabic 和 Devanagari 需要一個單獨的模型，所以選擇這個指令碼。\n更改它在執行交換時，沒有重新啟動。\n目前，阿拉伯語的準確度很低。"
         poll_interval_ms:
             label: "拍攝間隔(ms)"
             desc: "路徑如何頻繁抓住一個新的框架 低 = 更響應性，更高 CPU / GPU。假設：750"
@@ -1168,7 +1168,7 @@ config_page:
             vr_desc: "設定區域為耳機左眼檢視的百分比。它與桌面視窗區域分開，並以整個檢視開始。"
             vr_reset: "使用全耳機檢視"
             label: "閱讀區"
-            desc: "VRChat 視窗的一部分可閱讀，其寬度和高度的百分比。聊天泡沫浮在阿瓦特上方，所以只覆蓋它們出現的地方的區域更快，並且更少的世界文字。預設：整個視窗。"
+            desc: "VRChat 視窗的一部分可閱讀，其寬度和高度的百分比。\n聊天泡沫浮在阿瓦特上方，所以只覆蓋它們出現的地方的區域更快，並且更少的世界文字。\n預設：整個視窗。"
             x: "左(%)"
             y: "頂部(%)"
             width: "寬度(%)"
@@ -1179,7 +1179,7 @@ config_page:
             desc: "只需在黑暗面板上保持光明的文字，路徑VRChat吸引聊天框泡沫。如果泡沫丟失，將此關閉；世界上的標誌和選單也將被閱讀。"
         detector:
             label: "使用聊天箱探測器(安裝時推薦)"
-            desc: "找到每個聊天箱與ASTAROT的自己的發現模型(大約19 MB,在CPU上執行)並自行閱讀。閱讀區域和聊天框風格過濾器仍然適用。沒有模型，聊天框子在閱讀區域內找到。"
+            desc: "找到每個聊天箱與ASTAROT的自己的發現模型(大約19 MB,在CPU上執行)並自行閱讀。\n閱讀區域和聊天框風格過濾器仍然適用。\n沒有模型，聊天框子在閱讀區域內找到。"
             models_title: "Chatbox 探測器"
             optional: "可選，推薦"
             status_on: "使用：探測器找到每個聊天框，然後它被閱讀。"
@@ -1211,7 +1211,7 @@ config_page:
             capture_unavailable: "視窗捕捉在此會議中不可用。在 Linux, VRChat 必須作為 X11/XWayland 視窗(預設 Proton )執行，或者您可以在下面的 Capture 目標下分享視窗。"
         shared_window:
             label: "共享一個視窗(Wayland)"
-            desc: "VRChat 是原住民 Wayland 的視窗(例如，在 gamescope 內，或 Wine 的 Wayland 驅動器) 無法找到它的名稱。分享它在這裡，聊天閱讀會代替共享視窗。你的桌面會問哪個視窗要分享，並記得答案。分享結束時，您開啟聊天閱讀(OCR)或關閉ASTAROT。當您重新啟動聊天閱讀(OCR)並且沒有找到VRChat視窗的名稱時，您的桌面記憶視窗再次共享。"
+            desc: "VRChat 是原住民 Wayland 的視窗(例如，在 gamescope 內，或 Wine 的 Wayland 驅動器) 無法找到它的名稱。分享它在這裡，聊天閱讀會代替共享視窗。\n\n你的桌面會問哪個視窗要分享，並記得答案。分享結束時，您開啟聊天閱讀(OCR)或關閉ASTAROT。\n\n當您重新啟動聊天閱讀(OCR)並且沒有找到VRChat視窗的名稱時，您的桌面記憶視窗再次共享。"
             share: "分享一扇窗…"
             stop: "停止分享"
 
@@ -1275,7 +1275,7 @@ config_page:
         no_thanks: "這不是我所指的。"
         help: "請求幫助。"
         lead: "用一個金鑰或從控制面板傳送您儲存的句子，就好像您輸入了它。"
-        lead_details: "它被翻譯，傳送到聊天框，並以同樣的方式大聲閱讀您從主螢幕傳送的文字，由您使用的交換器和設定。VRChat 的聊天框顯示高達 {{max}} 個字元。一個句子可以有WAV檔案，長達{{seconds}}秒，而不是大聲閱讀句子，因為它是，而沒有語音變數(RVC)。它只在文字到語音時發揮作用，正如閱讀大聲所做的那樣。「記錄」保持句子，如文字到語音現在閱讀它，由語音變換器轉換，當文字到語言透過它，並在記錄時播放什麼都沒有。"
+        lead_details: "它被翻譯，傳送到聊天框，並以同樣的方式大聲閱讀您從主螢幕傳送的文字，由您使用的交換器和設定。VRChat 的聊天框顯示高達 {{max}} 個字元。\n\n一個句子可以有WAV檔案，長達{{seconds}}秒，而不是大聲閱讀句子，因為它是，而沒有語音變數(RVC)。它只在文字到語音時發揮作用，正如閱讀大聲所做的那樣。\n\n「記錄」保持句子，如文字到語音現在閱讀它，由語音變換器轉換，當文字到語言透過它，並在記錄時播放什麼都沒有。"
         section_label: "句子和它們的關鍵"
         # Each slot's two rows are named by its number, so each field has a name of its own.
         slot:
@@ -1372,7 +1372,7 @@ config_page:
             talk_ai_conversation:
                 label: "AI"
                 lead: "AI 用聲音說話 播放微型音訊一旦開始。"
-                desc: "新增 Talk AI 頁面和熱鑰匙。您確認服務(OpenAI Realtime,Gemini Live或您的vLLM-Omni伺服器),並在每次聊天之前傳送什麼。螢幕影象僅在共享時出現在外面，費用取決於您的計劃與服務。轉動此啟動不會開始錄製或連線。"
+                desc: "新增 Talk AI 頁面和熱鑰匙。\n您確認服務(OpenAI Realtime,Gemini Live或您的vLLM-Omni伺服器),並在每次聊天之前傳送什麼。\n螢幕影象僅在共享時出現在外面，費用取決於您的計劃與服務。\n轉動此啟動不會開始錄製或連線。"
             talk_ai_codex:
                 label: "Codex 在談話 AI"
                 lead: "Codex 到 AI 服務。"
@@ -1385,7 +1385,7 @@ config_page:
             own_voice:
                 label: "只有我的聲音(實驗)"
                 lead: "評論線，除非你的聲音相匹配。"
-                desc: "更改此交換器，停止Mic輸入。自動傳送需要本地Haas-ja v1.5與GPU喇叭直徑。在翻譯之前，簡短、安靜、不確定或過度的語音。只有介面的許可，微型介面只會顯示在桌面上。焦點有助於跟隨你，但類似的聲音仍然可以混合，沉默的言論可能會消失。一場比賽不會證明每一句話都是你的。0.72的邊界被測試，只有4人在一個設定。"
+                desc: "更改此交換器，停止Mic輸入。\n自動傳送需要本地Haas-ja v1.5與GPU喇叭直徑。\n在翻譯之前，簡短、安靜、不確定或過度的語音。\n只有介面的許可，微型介面只會顯示在桌面上。\n焦點有助於跟隨你，但類似的聲音仍然可以混合，沉默的言論可能會消失。\n一場比賽不會證明每一句話都是你的。\n0.72的邊界被測試，只有4人在一個設定。"
                 consent: "請先停止識別。錄音開始後，請獨自對著所選麥克風說話 10 秒。錄音會自動停止。ASTAROT 僅在本機儲存 192 個數值，不保留錄音。這些數值可用於在其他錄音中識別您。您可以隨時刪除。共享檔案不含這些數值，但完整的資料夾備份可能包含它們。若不登記，請逐行確認。尚未在 Windows 上測試。"
                 enroll: "我同意。記錄我的聲音"
                 starting: "開啟麥克風…"
@@ -1398,7 +1398,7 @@ config_page:
             avatar_parameters:
                 label: "連線到您的Avatar的引數"
                 lead: "透過 ASTAROT Avatar Link 顯示狀態並使用選單控制。"
-                desc: "在 Unity 中將 ASTAROT Avatar Link 預製物件加入虛擬形象，再將虛擬形象上傳至 VRChat。ASTAROT 透過 OSC 傳送朗讀、翻譯等狀態。若要使用選單控制，請在電腦上執行 VRChat，並在 ASTAROT 的進階設定中開啟 OSCQuery。"
+                desc: "在 Unity 中將 ASTAROT Avatar Link 預製物件加入虛擬形象，再將虛擬形象上傳至 VRChat。\nASTAROT 透過 OSC 傳送朗讀、翻譯等狀態。\n若要使用選單控制，請在電腦上執行 VRChat，並在 ASTAROT 的進階設定中開啟 OSCQuery。"
                 state:
                     label: "傳送應用狀態"
                     desc: "文字到語音是否被聽到，是否翻譯正在執行，是否執行語音變換器(RVC)。"
@@ -1453,14 +1453,14 @@ config_page:
             external_cli_translation:
                 label: "CLI 翻譯"
                 lead: "使用 Codex CLI 或 Claude Code 翻譯自己的發言。"
-                desc: "在電腦上安裝 Codex CLI 或 Claude Code 並登入，然後在「翻譯」設定中同意使用。自訂 CLI 需指定執行檔路徑。僅翻譯自己的麥克風輸入和聊天訊息。使用前請查看服務條款。"
+                desc: "在電腦上安裝 Codex CLI 或 Claude Code 並登入，然後在「翻譯」設定中同意使用。\n自訂 CLI 需指定執行檔路徑。\n僅翻譯自己的麥克風輸入和聊天訊息。\n使用前請查看服務條款。"
 
     # The Updater page (#466, #1537): its other texts are under app_update.
     updater:
         # The update channel keeps its own setting (SELECTED_RELEASE_CHANNEL).
         release_channel:
             label: "更新頻道"
-            desc: "哪些版本的應用更新會得到？ 穩定只會得到穩定的發行；Beta也會得到Beta發行。Beta 釋出允許您先嚐試新的功能，但仍然可能有錯誤。從 Beta 返回 Stable 不安裝舊版本：應用更新後下一個穩定的版本已釋出。"
+            desc: "哪些版本的應用更新會得到？ 穩定只會得到穩定的發行；Beta也會得到Beta發行。\nBeta 釋出允許您先嚐試新的功能，但仍然可能有錯誤。\n從 Beta 返回 Stable 不安裝舊版本：應用更新後下一個穩定的版本已釋出。"
             stable: "穩定(僅可穩定發行，預設)"
             beta: "貝塔(Beta Releases)"
 
@@ -1472,7 +1472,7 @@ config_page:
         telemetry:
             label: "使用資料傳送"
             lead: "向開發人員傳送一個筆記，該應用開始，以及錯誤的型別(錯誤程式碼)當發生時。"
-            desc: "每個應用都有應用版本、OS和其版本、顯示語言以及您的PC的硬體(CPU,記憶體、GPU和驅動程式版本)。通話的文字和音訊，麥克風和喇叭的名稱和使用者名稱永遠不會傳送。傳送者的IP地址和任何一個PC從另一個說什麼都沒有儲存。接收者記錄一個事件到達時和它來自的國家。同樣的東西最多每天傳送一次。"
+            desc: "每個應用都有應用版本、OS和其版本、顯示語言以及您的PC的硬體(CPU,記憶體、GPU和驅動程式版本)。\n通話的文字和音訊，麥克風和喇叭的名稱和使用者名稱永遠不會傳送。\n傳送者的IP地址和任何一個PC從另一個說什麼都沒有儲存。\n接收者記錄一個事件到達時和它來自的國家。\n同樣的東西最多每天傳送一次。"
             unanswered: "你還沒有選擇是否要傳送它，並且沒有傳送任何東西。檢查盒子開始傳送。"
         section_label_gpu_check: "GPU 報告"
         gpu_check:
@@ -1599,7 +1599,7 @@ config_page:
         section_label_rvc: "聲音變數(RVC)"
         rvc_block_ms:
             label: "轉換區塊長度"
-            desc: "麥克風被轉換為這個長度的碎片。更短的片段使聲音更輕鬆，但當GPU無法保持時，聲音更容易破裂。自動按時GPU一次，每個聲音模型和GPU,保持最短的長度，它保持。選擇自動重新，以便在下一次轉換開始時，GPU 重新按時。故障是自動的。它適用於下一次轉換開始時。"
+            desc: "麥克風被轉換為這個長度的碎片。\n更短的片段使聲音更輕鬆，但當GPU無法保持時，聲音更容易破裂。\n自動按時GPU一次，每個聲音模型和GPU,保持最短的長度，它保持。\n選擇自動重新，以便在下一次轉換開始時，GPU 重新按時。\n故障是自動的。\n它適用於下一次轉換開始時。"
             automatic: "自動"
             length: "{{ms}} ms"
         # #1971: safe mode and its limit (#1925).
@@ -1791,7 +1791,7 @@ speech_servers:
     device: "侵入裝置"
     # Whether the launch starts the servers the switches would start, before any of them (#1154).
     start_at_launch: "ASR 和 TTS 伺服器預啟動"
-    start_at_launch_help: "當 ASTAROT 啟動時，您設定的功能的連線伺服器也啟動，因此您啟動的第一個交換器不會等待其模型。沒有轉換。伺服器停止，一旦其功能的交換器被啟動，然後關閉。在執行時，它的模型和裝置無法改變。充電模型使用記憶體和GPU,也適用於你那天不使用的功能。它在下一個發射時有效。"
+    start_at_launch_help: "當 ASTAROT 啟動時，您設定的功能的連線伺服器也啟動，因此您啟動的第一個交換器不會等待其模型。\n沒有轉換。\n伺服器停止，一旦其功能的交換器被啟動，然後關閉。\n在執行時，它的模型和裝置無法改變。\n充電模型使用記憶體和GPU,也適用於你那天不使用的功能。\n它在下一個發射時有效。"
     auto: "自動"
     cpu: "CPU"
     gpu: "GPU"
@@ -2104,7 +2104,7 @@ voice_ui:
     invalid_rvc_numbers: "音高須為 -24 到 24 之間的整數，檢索混合比例須在 0 到 1 之間，CPU 執行緒數須為 0 到 64 之間的整數。"
     rvc_worker_title: "裝置與處理"
     rvc_worker_status: "{{device}} · 線路 {{threads}} · 高通 {{highpass}}"
-    rvc_worker_hint: "按下時使用。自動接收了NVIDIA GPU、DirectML和CPU的第一行，並在PC上搭載了DirectML號船隻，只有GPU整合。NVIDIA GPU 或 DirectML 選擇，當 GPU 無法使用時，啟動失敗。0 帶，GPU 使用 1 和 CPU 半邏輯 CPU (2 到 6)。高透過濾器關閉時，聲音聽起來與以前的外部執行時間相同。"
+    rvc_worker_hint: "按下時使用。\n• 自動接收了NVIDIA GPU、DirectML和CPU的第一行，並在PC上搭載了DirectML號船隻，只有GPU整合。\n• NVIDIA GPU 或 DirectML 選擇，當 GPU 無法使用時，啟動失敗。\n• 0 帶，GPU 使用 1 和 CPU 半邏輯 CPU (2 到 6)。\n• 高透過濾器關閉時，聲音聽起來與以前的外部執行時間相同。"
     # The row that leads to the block length on the advanced settings page (#1266 R-5).
     rvc_block_ms_pointer: "您的微軟的聲音將轉換為這個長度的區塊。更改它在先進的下方。"
     rvc_block_ms_action: "改變"
@@ -3258,7 +3258,7 @@ talk_ai:
     section_label: "AI"
     intro: "用AI的聲音說話，同時顯示螢幕。問你在看什麼，或者它描述螢幕給你。AI 是外部服務； ASTAROT 不執行對話模式。"
     lead: "當您開始對話時，您的麥克風的聲音將傳送到您所談話的服務。螢幕只有當你開始分享時才會傳送。"
-    lead_details: "兩者在任何事物傳送之前，在確認螢幕上請求您的同意。在傳送時，窗頂的一支樂隊這樣說。ASTAROT 不寫對話的言語或聲音在其日誌上。OpenAI Realtime 被納入您輸入的 API 金鑰的帳戶。"
+    lead_details: "兩者在任何事物傳送之前，在確認螢幕上請求您的同意。\n在傳送時，窗頂的一支樂隊這樣說。\nASTAROT 不寫對話的言語或聲音在其日誌上。\nOpenAI Realtime 被納入您輸入的 API 金鑰的帳戶。"
     locked: "在談話中，服務和螢幕設定無法更改。結束談話，改變他們。"
     providers:
         title: "你和誰說話"
@@ -3312,7 +3312,7 @@ talk_ai:
     # Gemini Live's model (#1504): ASTAROT names none; the user enters one from Google's list of Live API models.
     gemini_model:
         label: "Gemini Live 模型"
-        desc: "支援 Live API 的 Gemini 模型的名稱，因為 Google 列出它(有或沒有「模型/」)。Gemini Live 沒進去就沒進去"
+        desc: "支援 Live API 的 Gemini 模型的名稱，因為 Google 列出它(有或沒有「模型/」)。\nGemini Live 沒進去就沒進去"
         none: "尚未進入"
         errors:
             # Also the core's refusal of the model (talk_ai.rs valid_model).
@@ -3331,7 +3331,7 @@ talk_ai:
             talk_settings_invalid: "請輸入服務列出的聲音名稱，最多 64 個字元，可用字母、數字和「.」、「-」、「_」，不能包含空格。留空則使用服務自帶的聲音。"
     instructions:
         label: "指示"
-        desc: "關於AI應該如何回答的幾句話，例如「簡短地回答日本語」。他們每次開始都會傳送到服務。最多 1,000 個字元。讓它為任何人空了。"
+        desc: "關於AI應該如何回答的幾句話，例如「簡短地回答日本語」。\n他們每次開始都會傳送到服務。\n最多 1,000 個字元。\n讓它為任何人空了。"
         none: "沒有指示"
         errors:
             too_long: "指示高達 1,000 個字元，這些是 {{count}}。把它們縮短。"
@@ -3339,11 +3339,11 @@ talk_ai:
             talk_settings_invalid: "指示可達 1,000 個字元。標籤和其他控制字元不能使用。"
     local_url:
         label: "伺服器地址"
-        desc: "/v1 / 實時地址 vLLM-Omni。它以 ws:// 或 wss:// 開始，並在您的 PC 或 LAN 中。用wss://,寫作為IP地址。"
+        desc: "/v1 / 實時地址 vLLM-Omni。\n它以 ws:// 或 wss:// 開始，並在您的 PC 或 LAN 中。\n用wss://,寫作為IP地址。"
     # Whether the user's own server is shown the screen (#388): off until its model is said to take images.
     local_vision:
         label: "顯示此伺服器螢幕"
-        desc: "開啟此，當您的伺服器上的模型拍攝影象時，如Qwen3-Omni。然後「螢幕共享」可以傳送螢幕的影象，每次您同意後。"
+        desc: "開啟此，當您的伺服器上的模型拍攝影象時，如Qwen3-Omni。\n然後「螢幕共享」可以傳送螢幕的影象，每次您同意後。"
     # The AI's avatar (#977): the user's VRM, shown in a corner of the screen during a conversation. Folded.
     avatar:
         title: "AI 阿瓦塔"
@@ -3357,7 +3357,7 @@ talk_ai:
         model:
             choose: "選擇VRM檔案"
             label: "VRM 檔案"
-            desc: "顯示模型(一個 .vrm 檔案)。ASTAROT 只讀到您的 PC 上的檔案，並將其傳送到任何地方。檢視模型的使用條款，看看您是否可以使用它。"
+            desc: "顯示模型(一個 .vrm 檔案)。\nASTAROT 只讀到您的 PC 上的檔案，並將其傳送到任何地方。\n檢視模型的使用條款，看看您是否可以使用它。"
             placeholder: "選擇 VRM 檔案或輸入其路徑"
             none: "未選定的檔案"
             not_vrm: "選擇一個名為 .vrm 的檔案。"
@@ -3426,7 +3426,7 @@ talk_ai:
         sends: "您的麥克風音訊和指示將到下面的服務。"
         failed: "我不能開始談話。檢查服務、關鍵和音訊裝置。"
         label: "答案在哪裡發揮作用"
-        desc: "在Windows上，即使是系統輸出也需要每次確認。其他人可以聽到答案。螢幕共享是不可用的，模擬ASTAROT也沉默的答案。"
+        desc: "在Windows上，即使是系統輸出也需要每次確認。\n其他人可以聽到答案。\n螢幕共享是不可用的，模擬ASTAROT也沉默的答案。"
         headphones: "系統輸出(預設)"
         virtual_mic: "虛擬麥克風(其他人也會聽到它)"
         virtual_mic_missing: "要將其播放到虛擬麥克風中，將文字輸出設定為語音。"
@@ -3447,7 +3447,7 @@ talk_ai:
     start_chatgpt_plan_rate_limited: "ChatGPT 到達了 檢視您的 ChatGPT 使用設定。ASTAROT 永遠不會自動轉換為付費 API。"
     codex:
         title: "Codex CLI"
-        desc: "Codex 使用您的 ChatGPT 訂閱。您的指示和相關檔案內容可以傳送到 OpenAI。任務執行，沒有網路訪問。API 金鑰不支援。"
+        desc: "Codex 使用您的 ChatGPT 訂閱。\n您的指示和相關檔案內容可以傳送到 OpenAI。\n任務執行，沒有網路訪問。\nAPI 金鑰不支援。"
         copy: "Codex 登入命令"
         login: "ChatGPT 使用 codex 登入到終端。ASTAROT 在您啟動時，會檢查帳戶。"
         signed_out: "Codex 沒簽字 在終端登入程式碼，然後用ChatGPT登入。"
@@ -3462,7 +3462,7 @@ talk_ai:
         screen: "只有一個影象被附加到下一個訊息後，您確認。"
     chatgpt_plan:
         title: "ChatGPT 計劃(與 ChatGPT 登入)"
-        desc: "使用您的 ChatGPT 訂閱，沒有 API 金鑰。登入只開啟您的瀏覽器和代幣留在您的 OS 認證商店。螢幕影象僅以明確行動同時傳送一個框架。"
+        desc: "使用您的 ChatGPT 訂閱，沒有 API 金鑰。\n登入只開啟您的瀏覽器和代幣留在您的 OS 認證商店。\n螢幕影象僅以明確行動同時傳送一個框架。"
         no_paid_fallback_note: "當您的訂閱限制達到時，Talk AI 會停止，並且不會自動轉換到付費 API 金鑰。"
         consent_label: "允許對話 AI 使用 ChatGPT Plan"
         account_label: "ChatGPT 帳戶"
@@ -3492,7 +3492,7 @@ talk_ai:
         stop: "停止分享(開始對話)"
         source:
             label: "螢幕展示"
-            desc: "VRChat 視窗和耳機檢視被捕獲的方式聊天閱讀捕獲它們。整個顯示器是Windows和X11的主要顯示器。在 Wayland 中，在桌面螢幕圖示中選擇了 VRChat 視窗和顯示器。"
+            desc: "VRChat 視窗和耳機檢視被捕獲的方式聊天閱讀捕獲它們。\n整個顯示器是Windows和X11的主要顯示器。\n在 Wayland 中，在桌面螢幕圖示中選擇了 VRChat 視窗和顯示器。"
             window: "VRChat 視窗"
             vr: "耳機檢視"
             monitor: "全集監控"
@@ -3637,7 +3637,7 @@ talk_ai:
                 talk_settings_invalid: "每個呼叫名稱可達 32 個字元，並有一個字母或數字。標籤和其他控制字元不能使用。"
         instructions:
             label: "你的情況"
-            desc: "關於你的情況和如何說話的簡短筆記，例如「離開10分鐘。隨機用日本語說話」的代理人只說明這裡所寫的。最多 1,000 個字元。"
+            desc: "關於你的情況和如何說話的簡短筆記，例如「離開10分鐘。\n隨機用日本語說話」的代理人只說明這裡所寫的。\n最多 1,000 個字元。"
             errors:
                 too_long: "您的位置高達 1,000 個字元，這是 {{count}} 個字型。縮短它。"
                 # Also the core's refusal of the note (proxy.rs valid_note).
@@ -3648,7 +3648,7 @@ talk_ai:
             status: "{{service}} · {{model}}"
         backend:
             label: "服務"
-            desc: "OpenAI 使用 OpenAI API 金鑰在「你和誰談話」下，並在其帳戶上發票。當地伺服器是一個 OpenAI 相容的伺服器，您在 PC 或 LAN 上執行，例如 Ollama 或 LM Studio。"
+            desc: "OpenAI 使用 OpenAI API 金鑰在「你和誰談話」下，並在其帳戶上發票。\n當地伺服器是一個 OpenAI 相容的伺服器，您在 PC 或 LAN 上執行，例如 Ollama 或 LM Studio。"
             openai: "OpenAI(雲)"
             local: "地方伺服器"
         model:
@@ -3660,7 +3660,7 @@ talk_ai:
                 talk_settings_invalid: "請依服務列出的名稱輸入模型名稱，例如「qwen3:8b」。最多 128 個字元，可用英文字母、數字及「.」「-」「_」「:」「/」，不可含空格。"
         local_url:
             label: "地點伺服器地址"
-            desc: "您的伺服器的 OpenAI 相容的地址，在 /v1 結束，在您的 PC 或 LAN 結束。Ollama: http://127.0.0.1:11434/v1. LM Studio: http://127.0.0.1:1234/v1."
+            desc: "您的伺服器的 OpenAI 相容的地址，在 /v1 結束，在您的 PC 或 LAN 結束。\nOllama: http://127.0.0.1:11434/v1.\nLM Studio: http://127.0.0.1:1234/v1."
             errors:
                 # Also the core's refusal of the address, such as one outside the PC and the LAN (proxy.rs valid_local_url).
                 talk_settings_invalid: "請輸入本機或區域網內以 http:// 或 https:// 開頭的伺服器地址，例如 http://127.0.0.1:11434/v1. 不能包含空格、「?」、「#」或「@」。"
@@ -3690,7 +3690,7 @@ talk_ai:
             desc: "每個答案都會到VRChat聊天箱，接下來是「[AI Proxy]」。"
         transcript:
             title: "Proxy 翻譯"
-            desc: "最後100行在談話中保持記憶，直到你清理它們或放棄ASTAROT。清理翻譯會留下最近的回覆資訊，直到這次對話結束。它還留下影印件在剪輯板和在單獨的訊息記錄。"
+            desc: "最後100行在談話中保持記憶，直到你清理它們或放棄ASTAROT。\n清理翻譯會留下最近的回覆資訊，直到這次對話結束。\n它還留下影印件在剪輯板和在單獨的訊息記錄。"
             status: "{{count}} 行 · 保持沉默 {{silent}} 次"
             empty: "還沒有什麼。"
             heard: "聽"
@@ -4046,7 +4046,7 @@ cpui:
         # The Saved phrases and Experimental features pages in CPUI (no main screen).
         saved_phrases:
             lead: "用一個熱鍵或從控制面板傳送一個儲存的句子，就像輸入一個訊息一樣。"
-            lead_details: "翻譯、聊天箱輸出和文字到語音跟隨您當前的交換和設定，就像從控制面板或Quick Chat傳送的訊息一樣。VRChat 的聊天框顯示高達 {{max}} 個字元。一個句子可以有WAV檔案，長達{{seconds}}秒，而不是大聲閱讀句子，沒有語音變換器(RVC),而文字到語音是播放的。只有一個檔案的句子單獨播放音訊，「記錄」儲存了句子，因為文字到語音現在閱讀它(轉換為文字到語言使用語音變換器時),而不會大聲播放它。"
+            lead_details: "翻譯、聊天箱輸出和文字到語音跟隨您當前的交換和設定，就像從控制面板或Quick Chat傳送的訊息一樣。VRChat 的聊天框顯示高達 {{max}} 個字元。\n\n一個句子可以有WAV檔案，長達{{seconds}}秒，而不是大聲閱讀句子，沒有語音變換器(RVC),而文字到語音是播放的。\n\n只有一個檔案的句子單獨播放音訊，「記錄」儲存了句子，因為文字到語音現在閱讀它(轉換為文字到語言使用語音變換器時),而不會大聲播放它。"
         experimental_features:
             saved_phrases_desc: "將「儲存句子」頁面新增到「設定」中，最多可用熱鑰的8句子。傳送的句子被翻譯，傳送到聊天框，並像打字文字一樣大聲閱讀，或者代替播放選定的WAV檔案。"
         # The Advanced settings page (native/ui/src/advanced_page.rs).
@@ -4234,6 +4234,17 @@ cpui:
             lmstudio_url: "LM Studio URL"
             # Whether an API key is saved. The saved key itself is never shown.
             key_saved: "一個鑰匙得救了。要更改它，按下新金鑰，然後按下Enter。"
+            source_model: "模型"
+            source_language: "語言"
+            using_api: "正在使用 API"
+            using_local: "正在使用本機引擎"
+            load_badge: "負載增加"
+            copy_command: "複製指令"
+            cpu_badge: "僅 CPU"
+            save_key: "按 Enter 儲存 API 金鑰"
+            configured_count: "已設定 {{count}} / {{total}}"
+            mic_input: "麥克風輸入"
+            listening: "聆聽"
             key_help: "按下鍵，然後按下 Enter 以儲存或更換。"
             saved_short: "拯救"
             empty_short: "未被拯救"
@@ -4279,7 +4290,7 @@ cpui:
             compatible_key_optional_desc: "可在此 PC 或您的 LAN 上使用伺服器。需要外部HTTPS伺服器。"
             compatible_connection: "連線檢查"
             compatible_model: "伺服器模型"
-            plaintext_lan_warning: "此 URL 將音訊或文字傳送到您的 LAN 上的另一個 PC 無加密。只使用可靠的LAN或使用HTTPS。"
+            plaintext_lan_warning: "此 URL 將音訊或文字傳送到您的 LAN 上的另一個 PC 無加密。\n只使用可靠的LAN或使用HTTPS。"
             remote_key_not_set: "不設定(可選)"
             remote_key_stored: "儲存在安全儲存中"
             remote_key_memory: "記住，直到應用關閉"
@@ -4304,7 +4315,7 @@ cpui:
             external_asr_check: "檢視連線"
             external_asr_connected: "連線({{count}} 模型)"
             external_asr_models_found: "伺服器上的模型"
-            caption_scope: "ASTAROT 只適用於微型介面，可將音訊傳輸到一個單獨的 ASTAROT 過程，使用 {{model}} 在 {{address}} 。它阻止了微入口。重新啟動，以便在沒有傳送訊息的情況下看到錄影。批准持續到應用、伺服器地址或模型變更。"
+            caption_scope: "ASTAROT 只適用於微型介面，可將音訊傳輸到一個單獨的 ASTAROT 過程，使用 {{model}} 在 {{address}} 。\n\n它阻止了微入口。重新啟動，以便在沒有傳送訊息的情況下看到錄影。\n\n批准持續到應用、伺服器地址或模型變更。"
             caption_allow: "只允許捕獲"
             caption_revoke: "撤銷授權並使用直接識別"
             caption_unavailable: "要在獨立程序中處理麥克風字幕，請選擇自有伺服器，輸入 http://127.0.0.1:PORT 和模型 ID。"

@@ -93,7 +93,7 @@ use crate::updater_page::UpdaterPage;
 use crate::vrchat_page::VrchatPage;
 use crate::runtime_setup::RuntimeSetup;
 use crate::realtime::{DesktopCaptionLook, RealtimeController, RealtimePhase, RealtimeSnapshot};
-use crate::settings_frame::{self, FrameContext, FrameParts, MenuNews, PageId, PageUi, SettingsFrame, sections};
+use crate::settings_frame::{FrameContext, FrameParts, MenuNews, PageId, PageUi, SettingsFrame, sections};
 use crate::virtual_mic::{GuideAction, VirtualMic};
 use crate::telemetry::Telemetry;
 use crate::first_run::{self, FirstRun};
@@ -2158,14 +2158,13 @@ impl App for SettingsApp {
         let mut actions = |ui: &mut Ui<'_>| {
             render_voice_actions(ui, &theme, voice_ready, &voice_state, wide_mute, settings_dialog, &mut stop_speech_clicked, &mut toggle_mute_clicked);
         };
-        let narrow = settings_frame::is_narrow(&theme, settings_width);
         let mut lead = |ui: &mut Ui<'_>| {
             if !settings_dialog {
                 render_settings_lead(ui, &theme, &page_heading, waits_for_restart);
             }
         };
         let mut notices = |ui: &mut Ui<'_>| {
-            render_settings_notices(ui, &theme, current_page, waits_for_restart, narrow);
+            render_settings_notices(ui, &theme, waits_for_restart);
         };
         // The custom title bar already includes the workspace's top margin.
         let top = if title_bar.is_some() { 0.0 } else { EDGE };
@@ -5568,31 +5567,11 @@ fn render_settings_lead(ui: &mut Ui<'_>, theme: &SegalTheme, page_heading: &str,
     });
 }
 
-/// Page-wide exceptions under the page name: how an API key is saved, and changes waiting for a
-/// restart. Pages whose changes apply immediately show no lead line.
-fn render_settings_notices(
-    ui: &mut Ui<'_>,
-    theme: &SegalTheme,
-    current_page: PageId,
-    waits_for_restart: bool,
-    _narrow: bool,
-) {
-    // Keep the credential exception visible even when a restart is pending.
-    let keys = matches!(current_page, PageId::Translation | PageId::Transcription | PageId::TalkAi);
-    if waits_for_restart || keys {
-        let notice = if waits_for_restart && keys {
-            astarot_i18n::keys::cpui::settings::translation::KEY_RESTART.to_string()
-        } else if waits_for_restart {
-            tr!(voice_ui::APPLIES_AFTER_RESTART).to_string()
-        } else {
-            astarot_i18n::keys::cpui::settings::translation::KEY_ENTER.to_string()
-        };
-        let color = if waits_for_restart { theme.palette.state_warning } else { theme.palette.secondary_text };
-        ui.text(&notice)
-            .w_fill()
-            .text_size(theme.typography.description)
-            .text_color(color)
-            .aria_label(&notice);
+/// Only pending restarts need a page-wide notice. Save instructions belong beside the keys.
+fn render_settings_notices(ui: &mut Ui<'_>, theme: &SegalTheme, waits_for_restart: bool) {
+    if waits_for_restart {
+        let notice = tr!(voice_ui::APPLIES_AFTER_RESTART).to_string();
+        ui.text(&notice).w_fill().text_size(theme.typography.description).text_color(theme.palette.state_warning).aria_label(&notice);
     }
 }
 

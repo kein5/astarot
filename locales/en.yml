@@ -7,7 +7,7 @@ vrchat_presence:
     checking: "Looking for VRChat…"
     found: "VRChat with OSC enabled was found on your PC."
     not_found: "No VRChat with OSC enabled was found on your PC."
-    not_found_hint: "Start VRChat, then open its Action Menu and set Options → OSC to Enabled."
+    not_found_hint: "Start VRChat,\nthen open its Action Menu and set Options → OSC to Enabled."
     unknown: "VRChat cannot be checked: the destination is another machine, or OSC receiving has not started."
     osc_query_off: "VRChat cannot be checked while OSCQuery is off. Messages are still sent."
     sending_off: "Sending messages to VRChat is off."
@@ -438,7 +438,7 @@ config_page:
             project_link_documents: "Original VRCT documentation"
             project_link_vrct_github: "Original VRCT repository on GitHub"
         summary: "Speech recognition (ASR), text to speech (TTS), a voice changer (RVC), chat reading (OCR) and translation for VRChat, in one app."
-        fork_notice: "ASTAROT (formerly VRCT-VOX) is an independent fork of VRCT developed by kein5. It is not an official VRCT release. Please report bugs on ASTAROT Issues, and bring questions, requests and chat to the official Discord server, not to the original VRCT developers."
+        fork_notice: "ASTAROT (formerly VRCT-VOX) is an independent fork of VRCT developed by kein5. It is not an official VRCT release.\n\nPlease report bugs on ASTAROT Issues, and bring questions, requests and chat to the official Discord server, not to the original VRCT developers."
         links:
             repository: "GitHub"
             releases: "Releases"
@@ -606,7 +606,7 @@ config_page:
         # An input of the realtime captions' own, kept from 0.8 and earlier (#1266 ★3). No page offers the choice now.
         realtime_mic_pointer:
             label: "Realtime captions microphone"
-            desc: "Speech recognition on your PC (speech.cpp) listens to the microphone chosen for captions in an earlier version, not to the one above. \"Use this page's microphone\" turns Mic input off. The next time you turn it on, it listens to the microphone above."
+            desc: "Speech recognition on your PC (speech.cpp) listens to the microphone chosen for captions in an earlier version, not to the one above.\n\"Use this page's microphone\" turns Mic input off.\nThe next time you turn it on, it listens to the microphone above."
             action: "Use this page's microphone"
             # What speech recognition on your PC listens to now (#1510).
             in_use: "Speech recognition listens to: {{device}}"
@@ -615,7 +615,7 @@ config_page:
             unset: "no microphone chosen yet"
         realtime_speaker_pointer:
             label: "Realtime captions listening"
-            desc: "Speech recognition on your PC (speech.cpp) listens to the output chosen for captions in an earlier version, not to the speaker above. \"Use this page's speaker\" turns Listening off. The next time you turn it on, it listens to the speaker above."
+            desc: "Speech recognition on your PC (speech.cpp) listens to the output chosen for captions in an earlier version, not to the speaker above.\n\"Use this page's speaker\" turns Listening off.\nThe next time you turn it on, it listens to the speaker above."
             action: "Use this page's speaker"
             # What speech recognition on your PC listens to now (#1510).
             in_use: "Speech recognition listens to: {{device}}"
@@ -629,7 +629,7 @@ config_page:
         label_device: "Device"
         mic_host_device:
             label: "Microphone device"
-            desc: "Speech recognition listens to this mic, whichever engine you use. If you chose another mic for captions in an earlier version, speech recognition on your PC (speech.cpp) listens to that one until you change it under \"Realtime captions microphone\" below. The selected mic is also the default RVC input (Start RVC from the Voice changer (RVC) switch in the control panel)."
+            desc: "Speech recognition listens to this mic, whichever engine you use.\nIf you chose another mic for captions in an earlier version, speech recognition on your PC (speech.cpp) listens to that one until you change it under \"Realtime captions microphone\" below.\nThe selected mic is also the default RVC input (Start RVC from the Voice changer (RVC) switch in the control panel)."
             desc_pipewire: "On Linux this list shows PipeWire inputs. The selected mic is the default RVC input (Start RVC from the Voice changer (RVC) switch in the control panel)."
             disconnected: "The selected microphone is not connected or could not be identified. Reconnect it, choose another microphone, or turn on Auto select."
         mic_dynamic_energy_threshold:
@@ -755,11 +755,11 @@ config_page:
 
         google_cloud_auth_key:
             label: "Google Cloud API key"
-            desc: "Uses Cloud Translation (Basic) with your own Google Cloud project. Enable the Cloud Translation API and billing for the project, then paste an API key. Google charges your project for the characters you translate."
+            desc: "Uses Cloud Translation (Basic) with your own Google Cloud project.\nEnable the Cloud Translation API and billing for the project, then paste an API key.\nGoogle charges your project for the characters you translate."
 
         papago_client_id:
             label: "Papago client ID"
-            desc: "Uses Papago Translation of NAVER Cloud Platform with your own account. Save the Client ID first, then the Client Secret. Papago translates between Korean, English, Japanese, Chinese and a few other languages; other pairs use the fallback."
+            desc: "Uses Papago Translation of NAVER Cloud Platform with your own account.\nSave the Client ID first, then the Client Secret.\nPapago translates between Korean, English, Japanese, Chinese and a few other languages; other pairs use the fallback."
             errors:
                 invalid: "A Client ID is at most 256 characters, without line breaks. Paste the Client ID that NAVER Cloud Platform shows."
         papago_auth_key:
@@ -811,7 +811,7 @@ config_page:
                 invalid: "Enter the address of the LM Studio server, starting with http:// or https://, such as http://127.0.0.1:1234/v1."
         ollama_url:
             label: "Ollama URL"
-            desc: "Ollama on your PC, or on another PC in your LAN (for example http://192.168.1.20:11434 or http://studio.local:11434). On the other PC, let Ollama listen on the network (OLLAMA_HOST=0.0.0.0)."
+            desc: "Ollama on your PC, or on another PC in your LAN (for example http://192.168.1.20:11434 or http://studio.local:11434).\nOn the other PC, let Ollama listen on the network (OLLAMA_HOST=0.0.0.0)."
             errors:
                 invalid: "Enter the address of Ollama, starting with http:// or https://, such as http://localhost:11434."
         select_ollama_model:
@@ -820,12 +820,12 @@ config_page:
         section_label_llm_options: "What the LLM engines are asked"
         llm_translation_temperature:
             label: "Temperature"
-            desc: "How much the translation varies. Near 0, the same sentence gets the same translation; higher values vary the wording. 0 to 0.3 suits translation. Left empty, none is sent and each engine keeps its own default (0.7 for Gemini). A model that takes no temperature, such as OpenAI's reasoning models, is asked again without one."
+            desc: "How much the translation varies.\nNear 0, the same sentence gets the same translation; higher values vary the wording. 0 to 0.3 suits translation.\nLeft empty, none is sent and each engine keeps its own default (0.7 for Gemini).\nA model that takes no temperature, such as OpenAI's reasoning models, is asked again without one."
             errors:
                 invalid: "Enter a temperature from 0 to 2 with at most two decimal places, such as 0.3. Leave it empty to keep each engine's default."
         llm_translation_instructions:
             label: "Additional instructions"
-            desc: "Added after the prompt the LLM engines are sent. For example: \"Translate casually, without honorifics\" or \"Keep VRChat terms in English\". One line, up to 500 characters. The engines still return only the translation. This text is sent to the engine too."
+            desc: "Added after the prompt the LLM engines are sent.\nFor example: \"Translate casually, without honorifics\" or \"Keep VRChat terms in English\".\nOne line, up to 500 characters.\nThe engines still return only the translation.\nThis text is sent to the engine too."
             errors:
                 invalid: "Additional instructions are one line of up to 500 characters, and this is {{count}}. Shorten it."
         chatgpt_plan:
@@ -845,7 +845,7 @@ config_page:
             sign_in_required: "Sign in with ChatGPT first"
         external_cli:
             title: "External CLI (Experimental)"
-            warning: "Experimental feature. Runs one isolated CLI process per translation in an empty temporary folder with a minimal environment. ASTAROT never reads or stores CLI tokens. Check each service's terms before enabling."
+            warning: "Experimental feature.\nRuns one isolated CLI process per translation in an empty temporary folder with a minimal environment.\nASTAROT never reads or stores CLI tokens.\nCheck each service's terms before enabling."
             own_speech_note: "Translates only your own speech (microphone and chat). Other people's speech and OCR never start a CLI process."
             consent_label: "Accept experimental external CLI use"
             preset_label: "CLI preset"
@@ -879,7 +879,7 @@ config_page:
         timing_title: "Segmenting and queue"
         mic_record_timeout:
             label: "Mic input record timeout"
-            desc: "The longest single recording, in seconds. Longer speech is split at this length, and the pieces still become one message while you keep talking. 0 means no limit. It cannot be longer than the phrase timeout."
+            desc: "The longest single recording, in seconds.\nLonger speech is split at this length, and the pieces still become one message while you keep talking. 0 means no limit.\nIt cannot be longer than the phrase timeout."
         mic_phrase_timeout:
             label: "Mic input phrase timeout"
             desc: "How long to wait after your last speech before what was heard becomes one message, in seconds. A shorter time sends sooner. A longer time keeps short pauses inside one message. A message also ends after 15 seconds of speech."
@@ -889,11 +889,11 @@ config_page:
         # #1622: recognized microphone lines wait in the message box until the user sends them.
         mic_fast_translation:
             label: "Translate microphone speech sooner"
-            lead: "Translation can finish sooner, but extra speech recognition and translation increase processing load. If the words change, you may wait longer for a new translation."
-            desc: "Takes effect the next time Mic input starts. Requires the bundled Qwen3-ASR 0.6B model, 350 ms of silence and M2M100 418M on the CPU. Turn off line confirmation to use this option."
+            lead: "Translation can finish sooner, but extra speech recognition and translation increase processing load.\nIf the words change, you may wait longer for a new translation."
+            desc: "Takes effect the next time Mic input starts.\n• Requires the bundled Qwen3-ASR 0.6B model, 350 ms of silence and M2M100 418M on the CPU.\n• Turn off line confirmation to use this option."
         mic_confirm_before_send:
             label: "Check recognized lines before sending"
-            desc: "Puts what Mic input recognizes in the message box instead of sending it. Send a line from there as you send what you type; until then it is not translated, spoken or sent. The message box is in the control panel. Noise and lines the word filter takes are not put there."
+            desc: "Puts what Mic input recognizes in the message box instead of sending it.\nSend a line from there as you send what you type; until then it is not translated, spoken or sent.\nThe message box is in the control panel.\nNoise and lines the word filter takes are not put there."
         mic_word_filter:
             remove_word: "Remove {{word}}"
             label: "Mic input word filter"
@@ -904,7 +904,7 @@ config_page:
             list_empty: "No words are registered."
         speaker_record_timeout:
             label: "Listening record timeout"
-            desc: "The longest single recording of the speaker audio, in seconds. Longer speech is split at this length, and the pieces still become one message while the speech goes on. 0 means no limit. It cannot be longer than the phrase timeout."
+            desc: "The longest single recording of the speaker audio, in seconds.\nLonger speech is split at this length, and the pieces still become one message while the speech goes on. 0 means no limit.\nIt cannot be longer than the phrase timeout."
         speaker_phrase_timeout:
             label: "Listening phrase timeout"
             desc: "How long to wait after the last speech before what was heard becomes one message, in seconds. A shorter time shows it sooner. A longer time keeps short pauses inside one message. A message also ends after 15 seconds of speech."
@@ -913,7 +913,7 @@ config_page:
             desc: "Maximum number of transcribed messages that can pile up before being shown in the log. If more pile up, the oldest ones are discarded without being shown."
         select_transcription_engine:
             label: "Transcription engine used for speech recognition"
-            desc: "An API engine can be chosen after you register its API key under \"API (cloud or your own server)\" below. \"Local (speech.cpp)\" recognizes speech with a speech.cpp server on your PC; its server is chosen under \"ASR server\" below, each input's model under \"Mic input's model\" and \"Listening's model\", and the models are downloaded under \"Models and servers\"."
+            desc: "An API engine can be chosen after you register its API key under \"API (cloud or your own server)\" below.\n\"Local (speech.cpp)\" recognizes speech with a speech.cpp server on your PC; its server is chosen under \"ASR server\" below, each input's model under \"Mic input's model\" and \"Listening's model\", and the models are downloaded under \"Models and servers\"."
             # Why an API engine cannot be chosen, its option's hint (#1532).
             needs_key: "Register its API key under \"API (cloud or your own server)\" below to choose it."
             needs_url: "Enter your server's URL under \"API (cloud or your own server)\" below to choose it."
@@ -956,7 +956,7 @@ config_page:
         whisper_filter:
             title: "Whisper result filtering"
             status: "Mic input {{mic_logprob}} / {{mic_no_speech}} · Listening {{speaker_logprob}} / {{speaker_no_speech}}"
-            desc: "Used by Groq Whisper, OpenAI Whisper (whisper-1) and a custom Whisper server. Each recognized segment is scored for confidence and for silence, and a segment outside the thresholds is dropped. Other engines ignore these settings."
+            desc: "Used by Groq Whisper, OpenAI Whisper (whisper-1) and a custom Whisper server.\nEach recognized segment is scored for confidence and for silence, and a segment outside the thresholds is dropped.\nOther engines ignore these settings."
             mic_avg_logprob:
                 label: "Mic input minimum confidence"
                 desc: "A segment whose average log probability is below this value is dropped. Closer to 0 is stricter. The default is -0.8."
@@ -1025,7 +1025,7 @@ config_page:
         section_label_desktop_overlay: "Desktop caption overlay"
         desktop_overlay:
             label: "Show captions on the desktop"
-            desc: "Draws the lines of the message log as captions above other windows, including VRChat played without a headset. Your own words (microphone or typing) are blue and the other side's (Listening or Chat reading) are purple. With a diarization model, Listening captions carry a label for each voice (A, B, …) and each voice has its own colour. Clicks pass through the captions to the window underneath. Until you move them, the captions appear on the monitor that holds ASTAROT's main window."
+            desc: "Draws the lines of the message log as captions above other windows, including VRChat played without a headset.\nYour own words (microphone or typing) are blue and the other side's (Listening or Chat reading) are purple.\nWith a diarization model, Listening captions carry a label for each voice (A, B, …) and each voice has its own colour.\nClicks pass through the captions to the window underneath.\nUntil you move them, the captions appear on the monitor that holds ASTAROT's main window."
         desktop_overlay_position:
             label: "Where the captions appear"
             desc: "Hold Ctrl and drag the captions to move them anywhere. Choosing an edge here moves them back to it."
@@ -1084,7 +1084,7 @@ config_page:
             desc: "Sends the messages transcribed from the speaker audio to VRChat's chatbox."
         vrchat_presence_check:
             label: "Check for VRChat on your PC"
-            desc: "Shows whether a VRChat with OSC enabled is on your PC, and marks a message sent while none is found as \"VRChat not found\". Turn this off when you use ASTAROT without VRChat, for example on a Discord call. Messages are still sent while it is off."
+            desc: "Shows whether a VRChat with OSC enabled is on your PC, and marks a message sent while none is found as \"VRChat not found\".\nTurn this off when you use ASTAROT without VRChat, for example on a Discord call.\nMessages are still sent while it is off."
         message_format_common:
             example_view:
                 legend: "Preview color key"
@@ -1147,7 +1147,7 @@ config_page:
         source_language:
             auto: "Automatic (Japanese, English, Chinese and Latin scripts)"
             label: "Source language"
-            desc: "Language of the captured bubbles. 'auto' reads Japanese, English, Chinese and Latin-script languages with a single model. Hangul, Cyrillic, Thai, Arabic and Devanagari need a separate model, so pick that script. Changing it while running switches over without a restart. Arabic accuracy is currently low."
+            desc: "Language of the captured bubbles. 'auto' reads Japanese, English, Chinese and Latin-script languages with a single model.\nHangul, Cyrillic, Thai, Arabic and Devanagari need a separate model, so pick that script.\nChanging it while running switches over without a restart.\nArabic accuracy is currently low."
         poll_interval_ms:
             label: "Capture interval (ms)"
             desc: "How often the loop grabs a new frame. Lower = more responsive, higher CPU/GPU. Default: 750."
@@ -1175,7 +1175,7 @@ config_page:
             vr_desc: "Set the area as a percentage of the headset's left-eye view. It is separate from the desktop window area and starts as the whole view."
             vr_reset: "Use the whole headset view"
             label: "Reading area"
-            desc: "Part of the VRChat window to read, in percent of its width and height. Chat bubbles float above avatars, so an area that covers only where they appear is faster and picks up less world text. Default: the whole window."
+            desc: "Part of the VRChat window to read, in percent of its width and height.\nChat bubbles float above avatars, so an area that covers only where they appear is faster and picks up less world text.\nDefault: the whole window."
             x: "Left (%)"
             y: "Top (%)"
             width: "Width (%)"
@@ -1186,7 +1186,7 @@ config_page:
             desc: "Keep only light text on a dark panel, the way VRChat draws chatbox bubbles. Turn this off if bubbles are missed; signs and menus in the world will then be read too."
         detector:
             label: "Use the chatbox detector (recommended when installed)"
-            desc: "Finds each chatbox with ASTAROT's own detection model (about 19 MB, runs on the CPU) and reads it on its own. The reading area and the chatbox-style filter still apply. Without the model, chatboxes are found within the reading area instead."
+            desc: "Finds each chatbox with ASTAROT's own detection model (about 19 MB, runs on the CPU) and reads it on its own.\nThe reading area and the chatbox-style filter still apply.\nWithout the model, chatboxes are found within the reading area instead."
             models_title: "Chatbox detector"
             optional: "Optional, recommended"
             status_on: "In use: the detector finds each chatbox, then it is read."
@@ -1218,7 +1218,7 @@ config_page:
             capture_unavailable: "Window capture is not available in this session. On Linux, VRChat has to run as an X11/XWayland window (the Proton default), or you share its window under Capture target below."
         shared_window:
             label: "Share a window (Wayland)"
-            desc: "A VRChat window that is native Wayland (for example inside gamescope, or with Wine's Wayland driver) cannot be found by its name. Share it here and Chat reading reads the shared window instead. Your desktop asks which window to share and remembers the answer. Sharing ends when you turn Chat reading (OCR) off or close ASTAROT. When you turn Chat reading (OCR) on again and no VRChat window is found by its name, the window your desktop remembers is shared again."
+            desc: "A VRChat window that is native Wayland (for example inside gamescope, or with Wine's Wayland driver) cannot be found by its name. Share it here and Chat reading reads the shared window instead.\n\nYour desktop asks which window to share and remembers the answer. Sharing ends when you turn Chat reading (OCR) off or close ASTAROT.\n\nWhen you turn Chat reading (OCR) on again and no VRChat window is found by its name, the window your desktop remembers is shared again."
             share: "Share a window…"
             stop: "Stop sharing"
 
@@ -1282,7 +1282,7 @@ config_page:
         no_thanks: "That’s not what I meant."
         help: "Please get help."
         lead: "Send a phrase you saved with one key, or from the control panel, as if you typed it."
-        lead_details: "It is translated, sent to the chatbox and read aloud in the same way as text you send from the main screen, by the switches and settings you use then. VRChat's chatbox shows up to {{max}} characters. A phrase can have a WAV file of up to {{seconds}} seconds, which plays instead of reading the phrase aloud, as it is and without the voice changer (RVC). It plays only while text to speech is on, as reading aloud does. A phrase with a file and no words only plays the file. \"Record\" keeps the phrase as text to speech reads it now, converted by the voice changer when text to speech goes through it, and plays nothing while it records."
+        lead_details: "It is translated, sent to the chatbox and read aloud in the same way as text you send from the main screen, by the switches and settings you use then. VRChat's chatbox shows up to {{max}} characters.\n\nA phrase can have a WAV file of up to {{seconds}} seconds, which plays instead of reading the phrase aloud, as it is and without the voice changer (RVC). It plays only while text to speech is on, as reading aloud does. A phrase with a file and no words only plays the file.\n\n\"Record\" keeps the phrase as text to speech reads it now, converted by the voice changer when text to speech goes through it, and plays nothing while it records."
         section_label: "Phrases and their keys"
         # Each slot's two rows are named by its number, so each field has a name of its own.
         slot:
@@ -1379,7 +1379,7 @@ config_page:
             talk_ai_conversation:
                 label: "Talk AI"
                 lead: "Talk with an AI by voice. Sends microphone audio once started."
-                desc: "Adds the Talk AI page and hotkeys. You confirm the service (OpenAI Realtime, Gemini Live or your vLLM-Omni server) and what to send before each conversation. Screen images go out only while sharing, and charges depend on your plan with the service. Turning this on starts no recording or connection."
+                desc: "Adds the Talk AI page and hotkeys.\nYou confirm the service (OpenAI Realtime, Gemini Live or your vLLM-Omni server) and what to send before each conversation.\nScreen images go out only while sharing, and charges depend on your plan with the service.\nTurning this on starts no recording or connection."
             talk_ai_codex:
                 label: "Codex in Talk AI"
                 lead: "Adds Codex to AI services."
@@ -1392,7 +1392,7 @@ config_page:
             own_voice:
                 label: "Only my voice (experimental)"
                 lead: "Review lines unless your voice matches."
-                desc: "Changing this switch stops Mic input. Automatic sending needs local Haas-ja v1.5 with GPU speaker diarization. Review short, quiet, uncertain or overlapping speech before translation. With permission for captions only, microphone captions appear only on the desktop. Focus helps follow you, but similar voices can still mix and quiet speech can disappear. A match does not prove every word is yours. The threshold of 0.72 was tested with only four people in one setting."
+                desc: "Changing this switch stops Mic input.\nAutomatic sending needs local Haas-ja v1.5 with GPU speaker diarization.\nReview short, quiet, uncertain or overlapping speech before translation.\nWith permission for captions only, microphone captions appear only on the desktop.\nFocus helps follow you, but similar voices can still mix and quiet speech can disappear.\nA match does not prove every word is yours.\nThe threshold of 0.72 was tested with only four people in one setting."
                 consent: "Stop recognition. When recording starts, speak alone into the selected microphone for 10 seconds. Recording stops automatically. ASTAROT saves 192 numbers only on your PC. It does not keep a recording. These numbers can identify you in other recordings. You can delete them at any time. Shared files exclude them, but a full folder backup may include them. Without enrollment, review each line. Windows support has not been tested."
                 enroll: "I agree. Record my voice"
                 starting: "Opening the microphone…"
@@ -1405,7 +1405,7 @@ config_page:
             avatar_parameters:
                 label: "Link with your avatar's parameters"
                 lead: "Show status and use menu controls with ASTAROT Avatar Link."
-                desc: "In Unity, add the ASTAROT Avatar Link prefab to your avatar and upload it to VRChat. ASTAROT sends speech and translation status over OSC. To use menu controls, run VRChat on your PC and enable OSCQuery in ASTAROT’s Advanced settings."
+                desc: "In Unity, add the ASTAROT Avatar Link prefab to your avatar and upload it to VRChat.\nASTAROT sends speech and translation status over OSC.\nTo use menu controls, run VRChat on your PC and enable OSCQuery in ASTAROT’s Advanced settings."
                 state:
                     label: "Send the app's state"
                     desc: "Whether text to speech is being heard, whether translation is on and whether the voice changer (RVC) is running."
@@ -1460,14 +1460,14 @@ config_page:
             external_cli_translation:
                 label: "External CLI translation"
                 lead: "Translate your speech with Codex CLI or Claude Code."
-                desc: "Install Codex CLI or Claude Code on your PC, sign in, and give consent in Translation settings. For a custom CLI, specify the executable path. Only your microphone input and chat messages are translated. Check the service terms before use."
+                desc: "Install Codex CLI or Claude Code on your PC, sign in, and give consent in Translation settings.\nFor a custom CLI, specify the executable path.\nOnly your microphone input and chat messages are translated.\nCheck the service terms before use."
 
     # The Updater page (#466, #1537): its other texts are under app_update.
     updater:
         # The update channel keeps its own setting (SELECTED_RELEASE_CHANNEL).
         release_channel:
             label: "Update channel"
-            desc: "Which versions the in-app update gets. Stable gets only stable releases; Beta gets beta releases too. Beta releases let you try new features first, but may still have bugs. Going back from Beta to Stable does not install an older version: the app updates when the next stable release is out."
+            desc: "Which versions the in-app update gets.\nStable gets only stable releases; Beta gets beta releases too.\nBeta releases let you try new features first, but may still have bugs.\nGoing back from Beta to Stable does not install an older version: the app updates when the next stable release is out."
             stable: "Stable (stable releases only, default)"
             beta: "Beta (beta releases too)"
 
@@ -1479,7 +1479,7 @@ config_page:
         telemetry:
             label: "Send usage data"
             lead: "Sends the developers a note that the app started, and the kind of error (its error code) when one happens."
-            desc: "Each carries the app version, the OS and its version, the display language, and your PC's hardware (CPU, memory, GPUs and their driver versions). The text and audio of conversations, the names of microphones and speakers, and user names are never sent. The sender's IP address and anything that tells one PC from another are not kept. The receiver records when an event arrived and the country it came from. The same thing is sent once a day at most."
+            desc: "Each carries the app version, the OS and its version, the display language, and your PC's hardware (CPU, memory, GPUs and their driver versions).\nThe text and audio of conversations, the names of microphones and speakers, and user names are never sent.\nThe sender's IP address and anything that tells one PC from another are not kept.\nThe receiver records when an event arrived and the country it came from.\nThe same thing is sent once a day at most."
             unanswered: "You have not chosen yet whether to send it, and nothing is sent. Check the box to start sending."
         section_label_gpu_check: "GPU report"
         gpu_check:
@@ -1606,7 +1606,7 @@ config_page:
         section_label_rvc: "Voice changer (RVC)"
         rvc_block_ms:
             label: "Conversion block length"
-            desc: "The microphone is converted in pieces of this length. Shorter pieces make the voice lag less, but the voice breaks up more easily when the GPU cannot keep up. Automatic times the GPU once for each voice model and GPU and keeps the shortest length it keeps up with. Choose Automatic again to have the GPU timed again the next time conversion starts. The default is Automatic. It applies from the next time conversion starts."
+            desc: "The microphone is converted in pieces of this length.\nShorter pieces make the voice lag less, but the voice breaks up more easily when the GPU cannot keep up.\nAutomatic times the GPU once for each voice model and GPU and keeps the shortest length it keeps up with.\nChoose Automatic again to have the GPU timed again the next time conversion starts.\nThe default is Automatic.\nIt applies from the next time conversion starts."
             automatic: "Automatic"
             length: "{{ms}} ms"
         # #1971: safe mode and its limit (#1925).
@@ -1798,7 +1798,7 @@ speech_servers:
     device: "Inference device"
     # Whether the launch starts the servers the switches would start, before any of them (#1154).
     start_at_launch: "Pre-start ASR and TTS servers at launch"
-    start_at_launch_help: "When ASTAROT starts, the bundled servers of the features you have set up start too, so the first switch you turn on does not wait for its model. No switch turns on. A server stops once its feature's switch is turned on and then off. While it runs, its model and device cannot be changed. Loading models uses memory and the GPU, also for features you do not use that day. Takes effect at the next launch."
+    start_at_launch_help: "When ASTAROT starts, the bundled servers of the features you have set up start too, so the first switch you turn on does not wait for its model.\nNo switch turns on.\nA server stops once its feature's switch is turned on and then off.\nWhile it runs, its model and device cannot be changed.\nLoading models uses memory and the GPU, also for features you do not use that day.\nTakes effect at the next launch."
     auto: "Automatic"
     cpu: "CPU"
     gpu: "GPU"
@@ -2111,7 +2111,7 @@ voice_ui:
     invalid_rvc_numbers: "Pitch must be an integer from -24 to 24, retrieval blend a number from 0 to 1, and CPU threads an integer from 0 to 64."
     rvc_worker_title: "Device and processing"
     rvc_worker_status: "{{device}} · threads {{threads}} · high-pass {{highpass}}"
-    rvc_worker_hint: "Used when you press Start. Automatic takes the first of the NVIDIA GPU, DirectML and the CPU that works, and skips DirectML on a PC with only an integrated GPU. With the NVIDIA GPU or DirectML chosen, Start fails when that GPU cannot be used. With 0 threads, the GPU uses 1 and the CPU half the logical CPUs (2 to 6). With the high-pass filter off, the voice sounds the same as with the earlier external runtime."
+    rvc_worker_hint: "Used when you press Start.\n• Automatic takes the first of the NVIDIA GPU, DirectML and the CPU that works, and skips DirectML on a PC with only an integrated GPU.\n• With the NVIDIA GPU or DirectML chosen, Start fails when that GPU cannot be used.\n• With 0 threads, the GPU uses 1 and the CPU half the logical CPUs (2 to 6).\n• With the high-pass filter off, the voice sounds the same as with the earlier external runtime."
     # The row that leads to the block length on the advanced settings page (#1266 R-5).
     rvc_block_ms_pointer: "Your microphone's voice is converted in blocks of this length. Change it under Advanced."
     rvc_block_ms_action: "Change"
@@ -3265,7 +3265,7 @@ talk_ai:
     section_label: "Talk AI"
     intro: "Talk with an AI by voice while showing it your screen. Ask about what you are looking at, or have it describe the screen to you. The AI is an outside service; ASTAROT does not run the conversation model."
     lead: "When you start a conversation, your microphone's voice is sent to the service you talk with. The screen is sent only once you start sharing it."
-    lead_details: "Both ask for your consent on a confirmation screen before anything is sent. While sending, a band at the top of the window says so. ASTAROT does not write the conversation's words or voice to its logs. OpenAI Realtime is billed to the account of the API key you enter."
+    lead_details: "Both ask for your consent on a confirmation screen before anything is sent.\nWhile sending, a band at the top of the window says so.\nASTAROT does not write the conversation's words or voice to its logs.\nOpenAI Realtime is billed to the account of the API key you enter."
     locked: "During a conversation, the service and the screen settings cannot be changed. End the conversation to change them."
     providers:
         title: "Who you talk with"
@@ -3319,7 +3319,7 @@ talk_ai:
     # Gemini Live's model (#1504): there is no default; the user enters one from Google's list of Live API models.
     gemini_model:
         label: "Gemini Live model"
-        desc: "The name of a Gemini model that supports the Live API, as Google lists it (with or without \"models/\"). Gemini Live cannot start until one is entered."
+        desc: "The name of a Gemini model that supports the Live API, as Google lists it (with or without \"models/\").\nGemini Live cannot start until one is entered."
         none: "Not entered yet"
         errors:
             # Also the core's refusal of the model (talk_ai.rs valid_model).
@@ -3338,7 +3338,7 @@ talk_ai:
             talk_settings_invalid: "Enter the voice's name as the service lists it: up to 64 letters, digits and \".\", \"-\" or \"_\", without spaces. Leave it empty for the service's own voice."
     instructions:
         label: "Instructions"
-        desc: "A few words on how the AI should answer, such as \"Answer briefly in Japanese.\" They are sent to the service at every start. Up to 1,000 characters. Leave it empty for none."
+        desc: "A few words on how the AI should answer, such as \"Answer briefly in Japanese.\" They are sent to the service at every start.\nUp to 1,000 characters.\nLeave it empty for none."
         none: "No instructions"
         errors:
             too_long: "Instructions are up to 1,000 characters, and these are {{count}}. Shorten them."
@@ -3346,11 +3346,11 @@ talk_ai:
             talk_settings_invalid: "Instructions are up to 1,000 characters. Tabs and other control characters cannot be used."
     local_url:
         label: "Server address"
-        desc: "The /v1/realtime address of vLLM-Omni. It starts with ws:// or wss:// and is on your PC or in your LAN. With wss://, write it as an IP address."
+        desc: "The /v1/realtime address of vLLM-Omni.\nIt starts with ws:// or wss:// and is on your PC or in your LAN.\nWith wss://, write it as an IP address."
     # Whether the user's own server is shown the screen (#388): off until its model is said to take images.
     local_vision:
         label: "Show this server the screen"
-        desc: "Turn this on when the model on your server takes images, as Qwen3-Omni does. Then \"Screen sharing\" can send it pictures of the screen, each time after you consent."
+        desc: "Turn this on when the model on your server takes images, as Qwen3-Omni does.\nThen \"Screen sharing\" can send it pictures of the screen, each time after you consent."
     # The AI's avatar (#977): the user's VRM, shown in a corner of the screen during a conversation. Folded.
     avatar:
         title: "The AI's avatar"
@@ -3364,7 +3364,7 @@ talk_ai:
         model:
             choose: "Choose a VRM file"
             label: "VRM file"
-            desc: "The model to show (a .vrm file). ASTAROT only reads the file on your PC and sends it nowhere. Check the model's terms of use to see whether you may use it."
+            desc: "The model to show (a .vrm file).\nASTAROT only reads the file on your PC and sends it nowhere.\nCheck the model's terms of use to see whether you may use it."
             placeholder: "Choose a VRM file or enter its path"
             none: "No file chosen"
             not_vrm: "Choose a file whose name ends in .vrm."
@@ -3433,7 +3433,7 @@ talk_ai:
         sends: "Your microphone audio and instructions go to the following service."
         failed: "Could not start the conversation. Check the service, key and audio devices."
         label: "Where the answer plays"
-        desc: "On Windows, even the system output requires confirmation each time. Others may hear answers. Screen sharing is unavailable and muting ASTAROT also silences answers."
+        desc: "On Windows, even the system output requires confirmation each time.\nOthers may hear answers.\nScreen sharing is unavailable and muting ASTAROT also silences answers."
         headphones: "System output (default)"
         virtual_mic: "Virtual microphone (others hear it too)"
         virtual_mic_missing: "To play it into the virtual microphone, set the output of text to speech."
@@ -3454,7 +3454,7 @@ talk_ai:
     start_chatgpt_plan_rate_limited: "ChatGPT Plan usage limit reached. Check your ChatGPT usage settings. ASTAROT never switches to a paid API automatically."
     codex:
         title: "Codex CLI"
-        desc: "Codex uses your ChatGPT subscription. Your instructions and relevant file contents may be sent to OpenAI. The task runs without network access. API keys are not supported."
+        desc: "Codex uses your ChatGPT subscription.\nYour instructions and relevant file contents may be sent to OpenAI.\nThe task runs without network access.\nAPI keys are not supported."
         copy: "Copy Codex sign-in command"
         login: "Sign in with ChatGPT using codex login in a terminal. ASTAROT checks the account when you start."
         signed_out: "Codex is not signed in. Run codex login in a terminal and sign in with ChatGPT."
@@ -3469,7 +3469,7 @@ talk_ai:
         screen: "Only one image is attached to the next message, after you confirm."
     chatgpt_plan:
         title: "ChatGPT Plan (Sign in with ChatGPT)"
-        desc: "Use your ChatGPT subscription without an API key. Sign-in opens your browser and tokens stay in your OS credential store only. Screen images are sent one frame at a time on explicit action only."
+        desc: "Use your ChatGPT subscription without an API key.\nSign-in opens your browser and tokens stay in your OS credential store only.\nScreen images are sent one frame at a time on explicit action only."
         no_paid_fallback_note: "When your subscription limit is reached, Talk AI stops and never switches to a paid API key automatically."
         consent_label: "Allow ChatGPT Plan in Talk AI"
         account_label: "ChatGPT account"
@@ -3499,7 +3499,7 @@ talk_ai:
         stop: "Stop sharing (ends the conversation)"
         source:
             label: "Screen to show"
-            desc: "The VRChat window and the headset view are captured the way chat reading captures them. The whole monitor is the primary monitor on Windows and X11. On Wayland, both the VRChat window and the monitor are chosen in the desktop's screen picker."
+            desc: "The VRChat window and the headset view are captured the way chat reading captures them.\nThe whole monitor is the primary monitor on Windows and X11.\nOn Wayland, both the VRChat window and the monitor are chosen in the desktop's screen picker."
             window: "VRChat window"
             vr: "Headset view"
             monitor: "Whole monitor"
@@ -3644,7 +3644,7 @@ talk_ai:
                 talk_settings_invalid: "Each call name is up to 32 characters and has a letter or a digit. Tabs and other control characters cannot be used."
         instructions:
             label: "Your situation"
-            desc: "A short note on your situation and how to speak, such as \"Away for 10 minutes. Speak casually in Japanese.\" The proxy states only what is written here. Up to 1,000 characters."
+            desc: "A short note on your situation and how to speak, such as \"Away for 10 minutes.\nSpeak casually in Japanese.\" The proxy states only what is written here.\nUp to 1,000 characters."
             errors:
                 too_long: "Your situation is up to 1,000 characters, and this is {{count}}. Shorten it."
                 # Also the core's refusal of the note (proxy.rs valid_note).
@@ -3655,7 +3655,7 @@ talk_ai:
             status: "{{service}} · {{model}}"
         backend:
             label: "Service"
-            desc: "OpenAI uses the OpenAI API key under \"Who you talk with\" and is billed to its account. A local server is an OpenAI-compatible server you run on your PC or in your LAN, such as Ollama or LM Studio."
+            desc: "OpenAI uses the OpenAI API key under \"Who you talk with\" and is billed to its account.\nA local server is an OpenAI-compatible server you run on your PC or in your LAN, such as Ollama or LM Studio."
             openai: "OpenAI (cloud)"
             local: "Local server"
         model:
@@ -3667,7 +3667,7 @@ talk_ai:
                 talk_settings_invalid: "Enter the model's name as the service lists it, such as \"qwen3:8b\": up to 128 letters, digits and \".\", \"-\", \"_\", \":\" or \"/\", without spaces."
         local_url:
             label: "Local server address"
-            desc: "The OpenAI-compatible address of your server, ending in /v1, on your PC or in your LAN. Ollama: http://127.0.0.1:11434/v1. LM Studio: http://127.0.0.1:1234/v1."
+            desc: "The OpenAI-compatible address of your server, ending in /v1, on your PC or in your LAN.\nOllama: http://127.0.0.1:11434/v1.\nLM Studio: http://127.0.0.1:1234/v1."
             errors:
                 # Also the core's refusal of the address, such as one outside the PC and the LAN (proxy.rs valid_local_url).
                 talk_settings_invalid: "Enter the address of a server on your PC or in your LAN, starting with http:// or https://, such as http://127.0.0.1:11434/v1. Spaces, \"?\", \"#\" and \"@\" cannot be used."
@@ -3697,7 +3697,7 @@ talk_ai:
             desc: "Each answer also goes to the VRChat chatbox, after \"[AI Proxy]\"."
         transcript:
             title: "Proxy transcript"
-            desc: "The last 100 lines stay in memory across conversations until you clear them or quit ASTAROT. Clearing the transcript leaves recent messages available for replies until this conversation ends. It also leaves copies on the clipboard and in separate message logs."
+            desc: "The last 100 lines stay in memory across conversations until you clear them or quit ASTAROT.\nClearing the transcript leaves recent messages available for replies until this conversation ends.\nIt also leaves copies on the clipboard and in separate message logs."
             status: "{{count}} lines · stayed quiet {{silent}} times"
             empty: "Nothing yet."
             heard: "Heard"
@@ -4055,7 +4055,7 @@ cpui:
         # The Saved phrases and Experimental features pages in CPUI (no main screen).
         saved_phrases:
             lead: "Send a saved phrase with one hotkey or from the control panel, just like typing a message."
-            lead_details: "Translation, chatbox output and text to speech follow your current switches and settings, just like messages sent from the control panel or Quick Chat. VRChat's chatbox shows up to {{max}} characters. A phrase can have a WAV file of up to {{seconds}} seconds, which plays instead of reading the phrase aloud, without the voice changer (RVC), while text to speech is on. A phrase with only a file plays the audio alone. \"Record\" saves the phrase as text to speech reads it now (converted when text to speech uses the voice changer) without playing it out loud."
+            lead_details: "Translation, chatbox output and text to speech follow your current switches and settings, just like messages sent from the control panel or Quick Chat. VRChat's chatbox shows up to {{max}} characters.\n\nA phrase can have a WAV file of up to {{seconds}} seconds, which plays instead of reading the phrase aloud, without the voice changer (RVC), while text to speech is on. A phrase with only a file plays the audio alone.\n\n\"Record\" saves the phrase as text to speech reads it now (converted when text to speech uses the voice changer) without playing it out loud."
         experimental_features:
             saved_phrases_desc: "Adds the \"Saved phrases\" page to Settings for up to 8 phrases with hotkeys. Sent phrases are translated, sent to the chatbox and read aloud like typed text, or play a chosen WAV file instead."
         # The Advanced settings page (native/ui/src/advanced_page.rs).
@@ -4243,6 +4243,17 @@ cpui:
             lmstudio_url: "LM Studio URL"
             # Whether an API key is saved. The saved key itself is never shown.
             key_saved: "A key is saved. To change it, paste the new key and press Enter."
+            source_model: "Model"
+            source_language: "Language"
+            using_api: "Using API"
+            using_local: "Using local engine"
+            load_badge: "Higher load"
+            copy_command: "Copy command"
+            cpu_badge: "CPU only"
+            save_key: "Press Enter to save API keys"
+            configured_count: "{{count}} / {{total}} configured"
+            mic_input: "Mic input"
+            listening: "Listening"
             key_help: "Paste a key and press Enter to save or replace it."
             saved_short: "Saved"
             empty_short: "Not saved"
@@ -4288,7 +4299,7 @@ cpui:
             compatible_key_optional_desc: "Optional for a server on this PC or your LAN. Required for an external HTTPS server."
             compatible_connection: "Connection check"
             compatible_model: "Server model"
-            plaintext_lan_warning: "This URL sends audio or text to another PC on your LAN without encryption. Use it only on a trusted LAN, or use HTTPS."
+            plaintext_lan_warning: "This URL sends audio or text to another PC on your LAN without encryption.\nUse it only on a trusted LAN, or use HTTPS."
             remote_key_not_set: "Not set (optional)"
             remote_key_stored: "Saved in secure storage"
             remote_key_memory: "Kept in memory until the app closes"
@@ -4313,7 +4324,7 @@ cpui:
             external_asr_check: "Check connection"
             external_asr_connected: "Connected ({{count}} models)"
             external_asr_models_found: "Models on server"
-            caption_scope: "For microphone captions only, ASTAROT can pass audio to a separate ASTAROT process that uses {{model}} at {{address}}. This stops Mic input. Start it again to see captions without sending messages. Approval lasts until the app, server address or model changes."
+            caption_scope: "For microphone captions only, ASTAROT can pass audio to a separate ASTAROT process that uses {{model}} at {{address}}.\n\nThis stops Mic input. Start it again to see captions without sending messages.\n\nApproval lasts until the app, server address or model changes."
             caption_allow: "Allow for captions only"
             caption_revoke: "Revoke and use direct recognition"
             caption_unavailable: "To use a separate process for microphone captions, choose your own server, enter http://127.0.0.1:PORT and give the model ID."
@@ -4328,7 +4339,7 @@ cpui:
             language_only: "{{model}} only recognizes {{language}}. To hear another language, download a model that recognizes it from the list below."
             setup_needs_vad: "Silero VAD is not set yet. Choose or download it under \"On your PC (speech.cpp)\" below."
             # Inline note under the input model selectors while Silero VAD is not yet set.
-            vad_missing_note: "Silero VAD is not set yet. Download and apply it under \"Voice activity detection (VAD)\" below to use local speech recognition."
+            vad_missing_note: "Silero VAD is not set yet.\nDownload and apply it under \"Voice activity detection (VAD)\" below to use local speech recognition."
             # In its place while a download the user agreed to brings Silero VAD.
             vad_coming_note: "Silero VAD will be set up automatically."
             # A record timeout longer than the phrase timeout is refused, so it is not sent.

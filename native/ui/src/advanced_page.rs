@@ -817,59 +817,52 @@ impl AdvancedPage {
 
         let mut typed = Vec::new();
         page.section(ui, sections::ADVANCED_OSC, |ui, page| {
-            segal_cpui::view!(ui, theme, {
-                <setting_group title={&tr!(text::SECTION_LABEL_OSC).to_string()}>
-                    {
-                        segal_cpui::view!(ui, theme, {
-                            <text class="text-description text-muted">{tr!(osc_pointer::DESC)}</text>
-                        });
-                        let address: String = config.read(keys::OSC_IP_ADDRESS);
-                        let row = TextRow {
-                            blocked: None,
-                            range: None,
-                            id: rows::OSC_IP,
-                            label: text::osc_ip_address::LABEL,
-                            description: None,
-                            saved: &address,
-                            placeholder: Some(placeholder_text::OSC_IP.to_string()),
-                            width: 200.0,
-                            disabled: !ready,
-                            pending: self.writes.is_pending(rows::OSC_IP),
-                            refusal: self.writes.refusal(rows::OSC_IP),
-                        };
-                        typed.extend(text_row(ui, theme, page, &mut self.texts, row).map(|text| (rows::OSC_IP, text)));
-                        let port = config.read(keys::OSC_PORT).to_string();
-                        let row = TextRow {
-                            blocked: None,
-                            range: Some((1, 65535)),
-                            id: rows::OSC_PORT,
-                            label: text::osc_port::LABEL,
-                            description: None,
-                            saved: &port,
-                            placeholder: Some(range_placeholder(1, 65535)),
-                            width: 140.0,
-                            disabled: !ready,
-                            pending: self.writes.is_pending(rows::OSC_PORT),
-                            refusal: self.writes.refusal(rows::OSC_PORT),
-                        };
-                        typed.extend(text_row(ui, theme, page, &mut self.texts, row).map(|text| (rows::OSC_PORT, text)));
-                        switch_row(
-                            ui,
-                            theme,
-                            page,
-                            &mut self.writes,
-                            link,
-                            SwitchRow {
-                                id: rows::OSC_QUERY,
-                                label: text::osc_query::LABEL,
-                                description: Some(text::osc_query::DESC),
-                                on: config.read(keys::OSC_QUERY),
-                                name: "osc_query",
-                                blocked: None,
-                            },
-                        );
-                    }
-                </setting_group>
+            segal_cpui::setting_group_with_hint(ui, theme, &tr!(text::SECTION_LABEL_OSC).to_string(), Some(&osc_pointer::DESC.to_string()), |ui| {
+                let address: String = config.read(keys::OSC_IP_ADDRESS);
+                let row = TextRow {
+                    blocked: None,
+                    range: None,
+                    id: rows::OSC_IP,
+                    label: text::osc_ip_address::LABEL,
+                    description: None,
+                    saved: &address,
+                    placeholder: Some(placeholder_text::OSC_IP.to_string()),
+                    width: 200.0,
+                    disabled: !ready,
+                    pending: self.writes.is_pending(rows::OSC_IP),
+                    refusal: self.writes.refusal(rows::OSC_IP),
+                };
+                typed.extend(text_row(ui, theme, page, &mut self.texts, row).map(|text| (rows::OSC_IP, text)));
+                let port = config.read(keys::OSC_PORT).to_string();
+                let row = TextRow {
+                    blocked: None,
+                    range: Some((1, 65535)),
+                    id: rows::OSC_PORT,
+                    label: text::osc_port::LABEL,
+                    description: None,
+                    saved: &port,
+                    placeholder: Some(range_placeholder(1, 65535)),
+                    width: 140.0,
+                    disabled: !ready,
+                    pending: self.writes.is_pending(rows::OSC_PORT),
+                    refusal: self.writes.refusal(rows::OSC_PORT),
+                };
+                typed.extend(text_row(ui, theme, page, &mut self.texts, row).map(|text| (rows::OSC_PORT, text)));
+                switch_row(
+                    ui,
+                    theme,
+                    page,
+                    &mut self.writes,
+                    link,
+                    SwitchRow {
+                        id: rows::OSC_QUERY,
+                        label: text::osc_query::LABEL,
+                        description: Some(text::osc_query::DESC),
+                        on: config.read(keys::OSC_QUERY),
+                        name: "osc_query",
+                        blocked: None,
+                    },
+                );
             });
         });
 

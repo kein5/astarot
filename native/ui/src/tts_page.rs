@@ -1039,25 +1039,20 @@ impl TtsPage {
         let multilingual_external = of("multilingual_server") == "external";
         if installed.is_some() || japanese_external || multilingual_external {
             page.section(ui, sections::TTS_EXTERNAL, |ui, page| {
-                segal_cpui::view!(ui, theme, {
-                    <setting_group title={&tr!(page_text::external_section::LABEL).to_string()}>
-                        {
-                            describe(ui, theme, &page_text::external_section::DESC.to_string());
-                            if let Some(installed) = installed {
-                                let (fields, link_asked) = self.show_installed(ui, theme, page, &voice, link, off, installed);
-                                change = change.take().or(fields);
-                                open = open.or(link_asked);
-                            }
-                            for (role, shown) in [(Role::Japanese, japanese_external), (Role::Multilingual, multilingual_external)] {
-                                if shown {
-                                    self.show_external_speechcpp_role(ui, theme, page, &voice, link, off, role);
-                                }
-                            }
-                            if japanese_external || multilingual_external {
-                                show_remote_command_hint(ui, theme, "speech serve --host 0.0.0.0 --port 8080 --model <tts.gguf>");
-                            }
+                segal_cpui::setting_group_with_hint(ui, theme, &tr!(page_text::external_section::LABEL).to_string(), Some(&page_text::external_section::DESC.to_string()), |ui| {
+                    if let Some(installed) = installed {
+                        let (fields, link_asked) = self.show_installed(ui, theme, page, &voice, link, off, installed);
+                        change = change.take().or(fields);
+                        open = open.or(link_asked);
+                    }
+                    for (role, shown) in [(Role::Japanese, japanese_external), (Role::Multilingual, multilingual_external)] {
+                        if shown {
+                            self.show_external_speechcpp_role(ui, theme, page, &voice, link, off, role);
                         }
-                    </setting_group>
+                    }
+                    if japanese_external || multilingual_external {
+                        show_remote_command_hint(ui, theme, page, "speech serve --host 0.0.0.0 --port 8080 --model <tts.gguf>");
+                    }
                 });
             });
         }
@@ -1073,45 +1068,41 @@ impl TtsPage {
             if in_app_offered && engine == VOICEVOX_CORE {
                 self.show_in_app_voicevox_setup(ui, theme, page, config, link, urls, now);
             }
-            ui.key("tts-local-speechcpp", |ui| {
-                segal_cpui::view!(ui, theme, {
-                    <setting_group title={&tr!(page_text::local_section::LABEL).to_string()}>
-                        {
-                            describe(ui, theme, &page_text::local_section::DESC.to_string());
-                            self.show_servers(ui, theme, page, link, engine == SPEECHCPP);
-                            let on = config.get("START_SPEECH_SERVERS_AT_LAUNCH").as_bool() == Some(true);
-                            let row = SwitchRow { id: rows::START_AT_LAUNCH, label: speech_servers::START_AT_LAUNCH, description: Some(speech_servers::START_AT_LAUNCH_HELP), on, name: "start_speech_servers_at_launch", blocked: None };
-                            switch_row(ui, theme, page, &mut self.writes, link, row);
-                            page.section(ui, sections::TTS_DOWNLOADS, |ui, page| {
-                                self.downloads.wait_for_list(ui, page, rows::DOWNLOADS, ready);
-                                segal_cpui::view!(ui, theme, {
-                                    <col class="w-full gap-xs">
-                                        {
-                                            describe(ui, theme, &download_text::HELP.to_string());
-                                            if let Some(refusal) = self.downloads.refusal() {
-                                                segal_cpui::view!(ui, theme, {
-                                                    <status_readout tone={ReadoutTone::Failed} message={&refusal} />
-                                                });
-                                            }
-                                            self.downloads.use_devices(config);
-                                            let mut action = RowAction::default();
-                                            if self.downloads.models().is_empty() {
-                                                action.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), None));
-                                            } else {
-                                                action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "japanese", &mut self.japanese_open));
-                                                action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "multilingual", &mut self.multilingual_open));
-                                                if config.environment().platform == Platform::Linux || engine == IRODORI_CPU {
-                                                    action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), CODEC_DECODER_TARGET, &mut self.codec_decoder_open));
-                                                }
-                                            }
-                                            self.downloads.register_scroll_anchors(page);
-                                            self.pressed.merge(action);
+            page.disclose(ui, &[sections::TTS_LOCAL, sections::TTS_DOWNLOADS], &page_text::local_section::LABEL.to_string(), engine == SPEECHCPP || engine == IRODORI_CPU || self.downloads.has_news_of("japanese") || self.downloads.has_news_of("multilingual") || self.downloads.has_news_of(CODEC_DECODER_TARGET), |ui, page| {
+                ui.key("tts-local-speechcpp", |ui| {
+                    segal_cpui::setting_group_with_hint(ui, theme, &tr!(page_text::local_section::LABEL).to_string(), Some(&format!("{}\n\n{}", page_text::local_section::DESC, download_text::HELP)), |ui| {
+                        self.show_servers(ui, theme, page, link, engine == SPEECHCPP);
+                        let on = config.get("START_SPEECH_SERVERS_AT_LAUNCH").as_bool() == Some(true);
+                        let row = SwitchRow { id: rows::START_AT_LAUNCH, label: speech_servers::START_AT_LAUNCH, description: Some(speech_servers::START_AT_LAUNCH_HELP), on, name: "start_speech_servers_at_launch", blocked: None };
+                        switch_row(ui, theme, page, &mut self.writes, link, row);
+                        page.section(ui, sections::TTS_DOWNLOADS, |ui, page| {
+                            self.downloads.wait_for_list(ui, page, rows::DOWNLOADS, ready);
+                            segal_cpui::view!(ui, theme, {
+                                <col class="w-full gap-xs">
+                                    {
+                                        if let Some(refusal) = self.downloads.refusal() {
+                                            segal_cpui::view!(ui, theme, {
+                                                <status_readout tone={ReadoutTone::Failed} message={&refusal} />
+                                            });
                                         }
-                                    </col>
-                                });
+                                        self.downloads.use_devices(config);
+                                        let mut action = RowAction::default();
+                                        if self.downloads.models().is_empty() {
+                                            action.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), None));
+                                        } else {
+                                            action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "japanese", &mut self.japanese_open));
+                                            action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "multilingual", &mut self.multilingual_open));
+                                            if config.environment().platform == Platform::Linux || engine == IRODORI_CPU {
+                                                action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), CODEC_DECODER_TARGET, &mut self.codec_decoder_open));
+                                            }
+                                        }
+                                        self.downloads.register_scroll_anchors(page);
+                                        self.pressed.merge(action);
+                                    }
+                                </col>
                             });
-                        }
-                    </setting_group>
+                        });
+                    });
                 });
             });
             if in_app_offered && engine != VOICEVOX_CORE {
@@ -1136,15 +1127,10 @@ impl TtsPage {
 
         page.advanced(ui, |ui, page| {
             page.section(ui, sections::TTS_MONITOR, |ui, page| {
-                segal_cpui::view!(ui, theme, {
-                    <setting_group title={&tr!(voice_ui::MONITOR_HEADING).to_string()}>
-                        {
-                            describe(ui, theme, &voice::MONITOR_HINT.to_string());
-                            if let Some(fields) = self.show_monitor(ui, theme, page, &voice, off) {
-                                change = Some(fields);
-                            }
-                        }
-                    </setting_group>
+                segal_cpui::setting_group_with_hint(ui, theme, &tr!(voice_ui::MONITOR_HEADING).to_string(), Some(&voice::MONITOR_HINT.to_string()), |ui| {
+                    if let Some(fields) = self.show_monitor(ui, theme, page, &voice, off) {
+                        change = Some(fields);
+                    }
                 });
             });
             page.section(ui, sections::TTS_MIC, |ui, page| {
@@ -1404,7 +1390,7 @@ impl TtsPage {
         };
         let chosen = working_choice_row(ui, theme, page, row, self.downloads.field_work(target).as_ref());
         if let Some(reason) = pick.and_then(|pick| pick.selected_reason(&value)) {
-            describe(ui, theme, &reason);
+            crate::setting_rows::recommendation(ui, theme, page, &reason);
         }
         if let Some(chosen) = chosen
             && downloaded.iter().any(|(id, _)| *id == chosen)
@@ -1582,7 +1568,11 @@ impl TtsPage {
                 change = Some(json!({ "voicevox_core_device": chosen }));
             }
         } else if result.is_some() && !checking {
-            describe(ui, theme, &voicevox_text::CPU_ONLY.to_string());
+            let cpu = astarot_i18n::keys::cpui::settings::translation::CPU_BADGE.to_string();
+            ui.row().items_center().gap(theme.spacing.xsmall).children(|ui| {
+                segal_cpui::status_badge(ui, theme, ReadoutTone::Info, &cpu);
+                page.tab_stop(&crate::resources_page::info(ui, theme, &cpu, &voicevox_text::CPU_ONLY.to_string()));
+            });
         }
 
         // Voice list from all downloaded VVM packs (available even before the runtime is set up).
@@ -1632,19 +1622,14 @@ impl TtsPage {
         now: Instant,
     ) {
         ui.key("tts-local-voicevox", |ui| {
-            segal_cpui::view!(ui, theme, {
-                <setting_group title={&tr!(voicevox_text::TITLE).to_string()}>
-                    {
-                        describe(ui, theme, &voicevox_text::HELP.to_string());
-                        self.runtimes.show_only(ui, theme, link, urls, now, &mut |control| page.tab_stop(control), VOICEVOX_RUNTIME);
-                        self.runtimes.register_scroll_anchors(page);
-                        if !self.downloads.models().is_empty() {
-                            let action = self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), VOICEVOX_TARGET, &mut self.voicevox_open);
-                            self.downloads.register_scroll_anchors(page);
-                            self.pressed.merge(action);
-                        }
-                    }
-                </setting_group>
+            segal_cpui::setting_group_with_hint(ui, theme, &tr!(voicevox_text::TITLE).to_string(), Some(&voicevox_text::HELP.to_string()), |ui| {
+                self.runtimes.show_only(ui, theme, link, urls, now, &mut |control| page.tab_stop(control), VOICEVOX_RUNTIME);
+                self.runtimes.register_scroll_anchors(page);
+                if !self.downloads.models().is_empty() {
+                    let action = self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), VOICEVOX_TARGET, &mut self.voicevox_open);
+                    self.downloads.register_scroll_anchors(page);
+                    self.pressed.merge(action);
+                }
             });
         });
     }

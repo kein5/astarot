@@ -3895,11 +3895,12 @@ fn the_recognition_server_can_be_changed_by_keyboard_without_starting_a_download
     run.ready();
     let mut stage = stage_on(&run, PageId::Transcription);
     assert!(stage.app.frame.open_setting("transcription.server"));
-    stage.frames_until("the server has keyboard focus", |stage| {
-        stage.focused() == Some((Role::ComboBox, "Speech recognition server".to_owned()))
-    });
     let was_bundled = stage.app.config().read(keys::REALTIME_ASR_SETTINGS).bundled();
-    stage.key(if was_bundled { Key::Down } else { Key::Up });
+    let current = if was_bundled { "Bundled server" } else { "External server" };
+    stage.frames_until("the selected server has keyboard focus", |stage| {
+        stage.focused() == Some((Role::RadioButton, current.to_owned()))
+    });
+    stage.key(if was_bundled { Key::Right } else { Key::Left });
     stage.frames_until("the core saves the new server", |stage| {
         stage.app.config().read(keys::REALTIME_ASR_SETTINGS).bundled() != was_bundled
     });
@@ -3932,6 +3933,7 @@ fn an_unsupported_preset_offers_a_review_without_consent_or_selection() {
         ]}),
         &serde_json::json!({"downloaded":{"primary":{"model":"primary.gguf"}}}),
     );
+    assert!(stage.app.frame.open_setting("transcription.downloads"));
     stage.frames(2);
     stage.tab_to(Role::Button, "Review download (Qwen3-ASR)");
     stage.key(Key::Enter);
@@ -4085,7 +4087,9 @@ fn listening_shows_why_it_cannot_share_an_unset_mic_model() {
         next["profiles"]["asr"]["listening_model"] = serde_json::json!("listening.gguf");
         next
     });
-    let stage = stage_on(&run, PageId::Transcription);
+    let mut stage = stage_on(&run, PageId::Transcription);
+    assert!(stage.app.frame.open_setting("transcription.listening_model"));
+    stage.frames(3);
     assert!(stage.node(Role::ComboBox, "Listening's model").is_disabled());
     assert!(stage.says("Choose a model for Mic input before sharing it with Listening."));
     assert!(run.link.shutdown(TIMEOUT));
@@ -4402,15 +4406,15 @@ fn every_setting_the_page_draws_is_in_view_when_a_result_leads_to_it() {
     assert!(hidden.is_empty() && lost.is_empty(), "out of view: {hidden:?}, keyboard lost or out of view: {lost:?}");
     assert!(drawn >= 150, "only {drawn} settings were found on their pages");
 
-    // What has to be done first is said under the control: it is in view with it.
+    // An unavailable service keeps its prerequisite on the model control, without
+    // repeating a separate instruction below each disabled choice.
     open_from_another_page(&run, &mut stage, "translation.select_openai_model", PageId::Translation);
     let view = view(&stage);
-    let model = stage.node(Role::ComboBox, "OpenAIモデルを選択").bounds().expect("bounds");
+    let model = stage.node(Role::ComboBox, "OpenAIモデルを選択");
     let why = astarot_i18n::keys::config_page::common::CORRECT_AUTH_KEY_REQUIRED.to_string();
-    let tree = stage.ctx.accessibility();
-    let said = tree.nodes.iter().filter(|(_, n)| n.value() == Some(&why) || n.label() == Some(&why)).filter_map(|(_, n)| n.bounds())
-        .find(|b| b.y0 >= model.y1).expect("the reason under the control");
-    assert!(view.contains(&said.y1), "{said:?} in {view:?}");
+    assert!(model.is_disabled());
+    assert!(model.description().is_some_and(|text| text.contains(&why)));
+    assert!(view.contains(&model.bounds().expect("bounds").y1));
     assert!(run.link.shutdown(TIMEOUT));
 }
 

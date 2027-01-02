@@ -656,172 +656,166 @@ impl UpdaterPage {
 
         page.section(ui, sections::UPDATER, |ui, page| {
             segal_cpui::view!(ui, theme, {
-                <setting_group title={&astarot_i18n::keys::cpui::UPDATE_GROUP.to_string()}>
-                    <col class="w-full gap-sm">
-                        {
-                            // The version that runs, with its channel when it is a beta.
-                            let version = updater.current_version();
-                            let beta = semver_is_beta(version);
-                            // i18n-exempt: the app's name with its version
-                            let running = if beta { format!("ASTAROT {version} {}", app_update::BETA_CHANNEL) } else { format!("ASTAROT {version}") };
-                            let heading = match &offered {
-                                Some(update) if status == UpdateStatus::Available => format!("{running} → {}", update.version),
-                                _ => running,
-                            };
+                {segal_cpui::setting_group_with_hint(ui, theme, &astarot_i18n::keys::cpui::UPDATE_GROUP.to_string(), Some(&policy_key(&mode, updater.install_kind()).to_string()), |ui| {
+                    // The version that runs, with its channel when it is a beta.
+                    let version = updater.current_version();
+                    let beta = semver_is_beta(version);
+                    // i18n-exempt: the app's name with its version
+                    let running = if beta { format!("ASTAROT {version} {}", app_update::BETA_CHANNEL) } else { format!("ASTAROT {version}") };
+                    let heading = match &offered {
+                        Some(update) if status == UpdateStatus::Available => format!("{running} → {}", update.version),
+                        _ => running,
+                    };
+                    segal_cpui::view!(ui, theme, {
+                        <text class="w-full text-subheading">{heading}</text>
+                    });
+
+                    // What is known of a newer version.
+                    let version_of = |offered: &Option<Offered>| offered.as_ref().map(|offered| offered.version.clone()).unwrap_or_default();
+                    match &status {
+                        UpdateStatus::Idle => {}
+                        UpdateStatus::Checking => segal_cpui::loading_readout(ui, theme, &tr!(app_update::status::CHECKING).to_string(), 0),
+                        UpdateStatus::UpToDate => status_readout(ui, theme, ReadoutTone::Active, &tr!(app_update::status::UP_TO_DATE).to_string()),
+                        UpdateStatus::Available => {
                             segal_cpui::view!(ui, theme, {
-                                <text class="w-full text-subheading">{heading}</text>
+                                <status_readout tone={ReadoutTone::Active} message={&tr!(app_update::status::AVAILABLE, version = version_of(&offered)).to_string()} />
                             });
-
-                            // What is known of a newer version.
-                            let version_of = |offered: &Option<Offered>| offered.as_ref().map(|offered| offered.version.clone()).unwrap_or_default();
-                            match &status {
-                                UpdateStatus::Idle => {}
-                                UpdateStatus::Checking => segal_cpui::loading_readout(ui, theme, &tr!(app_update::status::CHECKING).to_string(), 0),
-                                UpdateStatus::UpToDate => status_readout(ui, theme, ReadoutTone::Active, &tr!(app_update::status::UP_TO_DATE).to_string()),
-                                UpdateStatus::Available => {
-                                    segal_cpui::view!(ui, theme, {
-                                        <status_readout tone={ReadoutTone::Active} message={&tr!(app_update::status::AVAILABLE, version = version_of(&offered)).to_string()} />
-                                    });
-                                    // A copy that installs its updates, offered a version it cannot
-                                    // install: the release page below is where to get it.
-                                    if mode == UpdateMode::Install && offered.as_ref().is_some_and(|offered| !offered.installable) {
-                                        segal_cpui::view!(ui, theme, {
-                                            <status_readout tone={ReadoutTone::Info} message={&tr!(text::BY_HAND).to_string()} />
-                                        });
-                                    }
-                                }
-                                // A progress bar's label is only read aloud. Show the stop request as text.
-                                UpdateStatus::Fetching if stopping => {
-                                    status_readout(ui, theme, ReadoutTone::Info, &astarot_i18n::keys::cpui::settings::STOPPING_DOWNLOAD.to_string());
-                                }
-                                UpdateStatus::Fetching => {
-                                    let words = match fetched.and_then(percent) {
-                                        Some(percent) => tr!(app_update::status::DOWNLOADING_PERCENT, percent = percent).to_string(),
-                                        None => tr!(app_update::status::DOWNLOADING).to_string(),
-                                    };
-                                    let words = if let Some(update) = &offered { format!("{} · {words}", update.version) } else { words };
-                                    if let Some(data) = fetched && let Some(total) = data.total.filter(|n| *n > 0) {
-                                        let amount = crate::model_downloads::size_of(data.received, total);
-                                        let received = amount.split_whitespace().next().unwrap_or_default();
-                                        ui.text(format!("{received} / {}", crate::model_downloads::file_size(total))).text_color(quiet).text_size(small);
-                                    }
-                                    let fraction = fetched.and_then(percent).map(|percent| percent as f64 / 100.0);
-                                    progress(ui, theme, ReadoutTone::Info, &words, fraction);
-                                }
-                                UpdateStatus::Verified if restart_waits => {
-                                    let verified = self.verified.clone().unwrap_or_else(|| version_of(&offered));
-                                    // The file of an AppImage was replaced already, so any next start is the new version.
-                                    let words = if updater.install_kind() == "appimage" {
-                                        tr!(text::RESTART_WAITS, version = verified)
-                                    } else {
-                                        tr!(text::RESTART_OR_CANCEL, version = verified)
-                                    };
-                                    segal_cpui::view!(ui, theme, {
-                                        <status_readout tone={ReadoutTone::Active} message={&words.to_string()} />
-                                    });
-                                }
-                                UpdateStatus::Verified => {
-                                    let verified = self.verified.clone().unwrap_or_else(|| version_of(&offered));
-                                    segal_cpui::view!(ui, theme, {
-                                        <status_readout tone={ReadoutTone::Active} message={&tr!(text::VERIFIED, version = verified).to_string()} />
-                                    });
-                                    // Where the file was kept, to find it: it can be selected and copied.
-                                    if let Some(path) = &self.verified_at {
-                                        ui.text(tr!(text::SAVED_AT)).text_size(small).text_color(quiet);
-                                        // i18n-exempt: a path to copy
-                                        ui.text(path.to_string_lossy().into_owned()).mono().text_size(small).selectable();
-                                    }
-                                }
-                                UpdateStatus::Installing => status_readout(ui, theme, ReadoutTone::Info, &tr!(app_update::status::INSTALLING).to_string()),
-                            }
-                            if self.changed {
+                            // A copy that installs its updates, offered a version it cannot
+                            // install: the release page below is where to get it.
+                            if mode == UpdateMode::Install && offered.as_ref().is_some_and(|offered| !offered.installable) {
                                 segal_cpui::view!(ui, theme, {
-                                    <status_readout tone={ReadoutTone::Info} message={&tr!(text::CHANGED, version = version_of(&offered)).to_string()} />
+                                    <status_readout tone={ReadoutTone::Info} message={&tr!(text::BY_HAND).to_string()} />
                                 });
-                            }
-                            if self.stopped {
-                                segal_cpui::view!(ui, theme, {
-                                    <status_readout tone={ReadoutTone::Info} message={&tr!(text::STOPPED).to_string()} />
-                                });
-                            }
-                            if let Some(reason) = &self.failure {
-                                segal_cpui::view!(ui, theme, {
-                                    <status_readout tone={ReadoutTone::Failed} message={&failure_key(reason).to_string()} />
-                                });
-                            }
-                            if let Some(reason) = &self.restart_needed {
-                                segal_cpui::view!(ui, theme, {
-                                    <status_readout tone={ReadoutTone::Failed} message={&failure_key(reason).to_string()} />
-                                });
-                            }
-
-                            // What an update can do for this copy of the app.
-                            ui.text(policy_key(&mode, updater.install_kind()).to_string()).text_size(small).text_color(quiet);
-
-                            // The buttons are a part of their own: the search leads to the check only
-                            // on a copy that has it.
-                            {
-                                page.section(ui, sections::UPDATER_CHECK, |ui, page| {
-                                    ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                                        if mode == UpdateMode::Install && status == UpdateStatus::Verified && self.restart_needed.is_none() {
-                                            // The version whose file was verified is the one installed.
-                                            let verified = self.verified.clone().unwrap_or_else(|| version_of(&offered));
-                                            let words = tr!(app_update::INSTALL, version = verified).to_string();
-                                            let held = busy || saving;
-                                            let button = ui.button(&words).primary().disabled(held).response();
-                                            if !held {
-                                                page.tab_stop(&button);
-                                            }
-                                            install = button.clicked() && !held;
-                                        }
-                                        let installable = offered.as_ref().is_some_and(|offered| offered.installable);
-                                        if mode == UpdateMode::Install && (status == UpdateStatus::Fetching || (status == UpdateStatus::Available && installable && self.restart_needed.is_none())) {
-                                            if status == UpdateStatus::Fetching {
-                                                let button = ui.button(tr!(text::STOP)).outline().disabled(stopping).response();
-                                                if !stopping {
-                                                    page.tab_stop(&button);
-                                                    stop = button.clicked();
-                                                }
-                                            } else {
-                                                let words = tr!(text::FETCH, version = version_of(&offered)).to_string();
-                                                let held = busy || saving;
-                                                let button = ui.button(&words).primary().disabled(held).response();
-                                                if !held {
-                                                    page.tab_stop(&button);
-                                                }
-                                                fetch = button.clicked() && !held;
-                                            }
-                                        }
-                                        // The release notes of the version found, or else every release.
-                                        let notes = match &offered {
-                                            Some(offered) => tr!(app_update::RELEASE_PAGE, version = &offered.version).to_string(),
-                                            None => fork_distribution::RELEASES.to_string(),
-                                        };
-                                        let button = ui.button(&notes).icon_end(cpui::IconName::ExternalLink).small().outline().response();
-                                        page.reveal_target(ui, "updater.releases", &button);
-                                        open_notes = button.clicked();
-                                        if looks && status != UpdateStatus::Fetching {
-                                            let held = busy || restart_waits;
-                                            let button = ui.button(tr!(app_update::CHECK)).ghost().disabled(held).response();
-                                            if !held {
-                                                page.reveal_target(ui, "updater.check", &button);
-                                            }
-                                            check = button.clicked() && !held;
-                                        }
-                                    });
-                                });
-                            }
-
-                            if let Some(url) = &link_failed {
-                                segal_cpui::view!(ui, theme, {
-                                    <status_readout tone={ReadoutTone::Failed} message={&tr!(astarot_i18n::keys::model_downloads::LINK_ERROR).to_string()} />
-                                });
-                                // i18n-exempt: a URL to copy
-                                ui.text(url).mono().text_size(small).selectable();
                             }
                         }
-                    </col>
-                </setting_group>
+                        // A progress bar's label is only read aloud. Show the stop request as text.
+                        UpdateStatus::Fetching if stopping => {
+                            status_readout(ui, theme, ReadoutTone::Info, &astarot_i18n::keys::cpui::settings::STOPPING_DOWNLOAD.to_string());
+                        }
+                        UpdateStatus::Fetching => {
+                            let words = match fetched.and_then(percent) {
+                                Some(percent) => tr!(app_update::status::DOWNLOADING_PERCENT, percent = percent).to_string(),
+                                None => tr!(app_update::status::DOWNLOADING).to_string(),
+                            };
+                            let words = if let Some(update) = &offered { format!("{} · {words}", update.version) } else { words };
+                            if let Some(data) = fetched && let Some(total) = data.total.filter(|n| *n > 0) {
+                                let amount = crate::model_downloads::size_of(data.received, total);
+                                let received = amount.split_whitespace().next().unwrap_or_default();
+                                ui.text(format!("{received} / {}", crate::model_downloads::file_size(total))).text_color(quiet).text_size(small);
+                            }
+                            let fraction = fetched.and_then(percent).map(|percent| percent as f64 / 100.0);
+                            progress(ui, theme, ReadoutTone::Info, &words, fraction);
+                        }
+                        UpdateStatus::Verified if restart_waits => {
+                            let verified = self.verified.clone().unwrap_or_else(|| version_of(&offered));
+                            // The file of an AppImage was replaced already, so any next start is the new version.
+                            let words = if updater.install_kind() == "appimage" {
+                                tr!(text::RESTART_WAITS, version = verified)
+                            } else {
+                                tr!(text::RESTART_OR_CANCEL, version = verified)
+                            };
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={ReadoutTone::Active} message={&words.to_string()} />
+                            });
+                        }
+                        UpdateStatus::Verified => {
+                            let verified = self.verified.clone().unwrap_or_else(|| version_of(&offered));
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={ReadoutTone::Active} message={&tr!(text::VERIFIED, version = verified).to_string()} />
+                            });
+                            // Where the file was kept, to find it: it can be selected and copied.
+                            if let Some(path) = &self.verified_at {
+                                ui.text(tr!(text::SAVED_AT)).text_size(small).text_color(quiet);
+                                // i18n-exempt: a path to copy
+                                ui.text(path.to_string_lossy().into_owned()).mono().text_size(small).selectable();
+                            }
+                        }
+                        UpdateStatus::Installing => status_readout(ui, theme, ReadoutTone::Info, &tr!(app_update::status::INSTALLING).to_string()),
+                    }
+                    if self.changed {
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Info} message={&tr!(text::CHANGED, version = version_of(&offered)).to_string()} />
+                        });
+                    }
+                    if self.stopped {
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Info} message={&tr!(text::STOPPED).to_string()} />
+                        });
+                    }
+                    if let Some(reason) = &self.failure {
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Failed} message={&failure_key(reason).to_string()} />
+                        });
+                    }
+                    if let Some(reason) = &self.restart_needed {
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Failed} message={&failure_key(reason).to_string()} />
+                        });
+                    }
+
+
+                    // The buttons are a part of their own: the search leads to the check only
+                    // on a copy that has it.
+                    {
+                        page.section(ui, sections::UPDATER_CHECK, |ui, page| {
+                            ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                                if mode == UpdateMode::Install && status == UpdateStatus::Verified && self.restart_needed.is_none() {
+                                    // The version whose file was verified is the one installed.
+                                    let verified = self.verified.clone().unwrap_or_else(|| version_of(&offered));
+                                    let words = tr!(app_update::INSTALL, version = verified).to_string();
+                                    let held = busy || saving;
+                                    let button = ui.button(&words).primary().disabled(held).response();
+                                    if !held {
+                                        page.tab_stop(&button);
+                                    }
+                                    install = button.clicked() && !held;
+                                }
+                                let installable = offered.as_ref().is_some_and(|offered| offered.installable);
+                                if mode == UpdateMode::Install && (status == UpdateStatus::Fetching || (status == UpdateStatus::Available && installable && self.restart_needed.is_none())) {
+                                    if status == UpdateStatus::Fetching {
+                                        let button = ui.button(tr!(text::STOP)).outline().disabled(stopping).response();
+                                        if !stopping {
+                                            page.tab_stop(&button);
+                                            stop = button.clicked();
+                                        }
+                                    } else {
+                                        let words = tr!(text::FETCH, version = version_of(&offered)).to_string();
+                                        let held = busy || saving;
+                                        let button = ui.button(&words).primary().disabled(held).response();
+                                        if !held {
+                                            page.tab_stop(&button);
+                                        }
+                                        fetch = button.clicked() && !held;
+                                    }
+                                }
+                                // The release notes of the version found, or else every release.
+                                let notes = match &offered {
+                                    Some(offered) => tr!(app_update::RELEASE_PAGE, version = &offered.version).to_string(),
+                                    None => fork_distribution::RELEASES.to_string(),
+                                };
+                                let button = ui.button(&notes).icon_end(cpui::IconName::ExternalLink).small().outline().response();
+                                page.reveal_target(ui, "updater.releases", &button);
+                                open_notes = button.clicked();
+                                if looks && status != UpdateStatus::Fetching {
+                                    let held = busy || restart_waits;
+                                    let button = ui.button(tr!(app_update::CHECK)).ghost().disabled(held).response();
+                                    if !held {
+                                        page.reveal_target(ui, "updater.check", &button);
+                                    }
+                                    check = button.clicked() && !held;
+                                }
+                            });
+                        });
+                    }
+
+                    if let Some(url) = &link_failed {
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Failed} message={&tr!(astarot_i18n::keys::model_downloads::LINK_ERROR).to_string()} />
+                        });
+                        // i18n-exempt: a URL to copy
+                        ui.text(url).mono().text_size(small).selectable();
+                    }
+                });}
             });
         });
 

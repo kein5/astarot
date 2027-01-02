@@ -2100,23 +2100,24 @@ impl ModelDownloads {
             .count();
         let group = Key::find(&format!("model_catalog.group.{target}")).map_or_else(|| target.to_owned(), |key| key.to_string());
         let readout = tr!(model_catalog::GROUP_READOUT, count = ids.len(), obtained = obtained).to_string();
-        let heading = format!("{group} ({readout})");
+        let in_use = target == "vad" && self.models.iter().any(|m| m.target == target && self.status_of(m, config).is_in_use());
+        let heading = if in_use {
+            format!("✓ {group} · {} ({readout})", model_catalog::status::IN_USE)
+        } else {
+            format!("{group} ({readout})")
+        };
         let help = Key::find(&format!("model_catalog.group_help.{target}")).map(|key| key.to_string());
         let mut action = RowAction::default();
         ui.key(("model-group", target), |ui| {
-            fold(ui, theme, &heading, open, |ui| {
-                segal_cpui::view!(ui, theme, {
-                    <col class="w-full gap-xs">
-                        {
-                            if let Some(help) = &help {
-                                segal_cpui::view!(ui, theme, {
-                                    <text class="w-full text-description text-muted">{help}</text>
-                                });
-                            }
-                            action = self.show_rows(ui, theme, config, link, stops, Some(&ids));
-                        }
-                    </col>
+            ui.row().items_start().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                ui.column().w_fill().children(|ui| {
+                    fold(ui, theme, &heading, open, |ui| {
+                        action = self.show_rows(ui, theme, config, link, stops, Some(&ids));
+                    });
                 });
+                if let Some(help) = &help {
+                    stops(&crate::resources_page::info(ui, theme, &group, help));
+                }
             });
         });
         action
@@ -2307,7 +2308,7 @@ impl ModelDownloads {
                         let open = ui.key("card-review", |ui| {
                             let review = if job.is_some_and(|job| job.phase == "failed") { text::RETRY_REVIEW } else { text::REVIEW };
                             let button = if compare {
-                                ui.button(model_catalog::COMPARE_GET.to_string()).w(66. * scale).tooltip(&label)
+                                ui.button("").icon(cpui::IconName::Download).icon_only().tooltip(&label)
                             } else {
                                 ui.button(review.to_string())
                             };

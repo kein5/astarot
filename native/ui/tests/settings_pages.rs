@@ -1813,14 +1813,16 @@ fn the_translation_page_shows_the_model_on_this_pc_and_never_a_saved_key() {
     assert!(stage.says("License: MIT (commercial use allowed)"));
     assert!(stage.node(Role::ComboBox, "Translation model").is_disabled(), "no core: nothing can be changed");
 
-    // A key is typed into a field that hides it; with none saved, the page says so and the
-    // service's model waits for one.
-    assert!(stage.says("Paste a key and press Enter to save or replace it."));
-    assert!(stage.says("Not saved"));
+    // Unconfigured keys are folded together. A link to a key must reveal it.
+    assert!(stage.find(Role::PasswordInput, "DeepL API key").is_none());
+    assert!(stage.app.frame.open_setting("translation.deepl_auth_key"));
+    stage.frames(8);
+    assert!(stage.says("Press Enter to save API keys"));
     assert!(stage.node(Role::PasswordInput, "DeepL API key").is_disabled());
     assert!(stage.find(Role::Button, "DeepL API key: Delete the key").is_none(), "no key to delete");
     assert!(stage.find(Role::Button, "DeepL API key: Open the API key management page").is_some());
-    assert!(stage.says("Save an API key to choose one."));
+    assert!(!stage.nodes().iter().any(|(_, n)| n.role() == Role::Label && n.value() == Some("Save an API key to choose one.")));
+    assert!(stage.nodes().iter().any(|(_, n)| n.role() == Role::ComboBox && n.description().is_some_and(|d| d.contains("Save an API key to choose one."))));
 
     // A key that is saved is said to be, and is not shown: the field stays empty.
     stage.app.config.update_key(keys::AUTH_KEYS, "Gemini_API", Some("gemini-secret-that-is-never-shown")).unwrap();
@@ -1857,7 +1859,8 @@ fn the_translation_page_shows_the_model_on_this_pc_and_never_a_saved_key() {
     assert!(!stage.says("PP-OCRv6 small"));
     // The temperature is under "More settings".
     assert!(stage.find(Role::TextInput, "Temperature").is_none());
-    stage.open_more();
+    assert!(stage.app.frame.open_setting("translation.temperature"));
+    stage.frames(8);
     assert!(stage.find(Role::TextInput, "Temperature").is_some());
 }
 
@@ -2063,12 +2066,16 @@ fn the_transcription_page_lists_what_each_engine_needs_and_never_a_saved_key() {
     assert!(stage.says("Groq Whisper: Register its API key under \"API (cloud or your own server)\" below to choose it."));
     assert!(stage.says("Custom Whisper server: Enter your server's URL under \"API (cloud or your own server)\" below to choose it."));
 
-    // A key is typed into a field that hides it; the service's model waits for one.
+    assert!(stage.find(Role::PasswordInput, "Groq Whisper API key").is_none());
+    assert!(stage.app.frame.open_setting("transcription.groq_whisper_auth_key"));
+    stage.frames(8);
+    assert!(stage.says("Press Enter to save API keys"));
     assert!(stage.node(Role::PasswordInput, "Groq Whisper API key").is_disabled());
     assert!(stage.find(Role::Button, "Groq Whisper API key: Delete the key").is_none(), "no key to delete");
     assert!(stage.find(Role::Button, "Groq Whisper API key: Open the API key management page").is_some());
     assert!(stage.find(Role::Button, "Custom Whisper server API key: Open the API key management page").is_none(), "one's own server gives no keys");
-    assert!(stage.says("Save an API key to choose one."));
+    assert!(!stage.nodes().iter().any(|(_, n)| n.role() == Role::Label && n.value() == Some("Save an API key to choose one.")));
+    assert!(stage.nodes().iter().any(|(_, n)| n.role() == Role::ComboBox && n.description().is_some_and(|d| d.contains("Save an API key to choose one."))));
 
     // A key that is saved is said to be, and is not shown.
     stage.app.config.update_key(keys::TRANSCRIPTION_AUTH_KEYS, "Deepgram", Some("deepgram-secret-that-is-never-shown")).unwrap();
@@ -2502,6 +2509,7 @@ fn the_tts_page_shows_what_is_saved_and_reaches_no_engine_by_being_shown() {
         ]
     );
 
+    assert!(stage.app.frame.open_setting("tts.downloads"));
     stage.app.tts.downloads_mut().set_for_test(&serde_json::json!({"models":[]}), &serde_json::json!({}));
     stage.frames(2);
     assert!(stage.says("No models available."));
@@ -2688,6 +2696,11 @@ fn experimental_feature_headings_and_leads_stay_single_line_and_keep_talk_ai_con
                     .find(|(_, n)| n.role() == Role::Label && n.value() == Some(label_s.as_str()))
                     .and_then(|(_, n)| n.bounds())
                     .unwrap_or_else(|| panic!("{language} {width}: missing heading {label_s}"));
+                if [text::items::saved_phrases::LABEL, text::items::avatar_parameters::LABEL, text::items::sound_events::LABEL].contains(&label) {
+                    assert!(!tree.nodes.iter().any(|(_, n)| n.role() == Role::Label && n.value() == Some(lead_s.as_str())));
+                    assert!(tree.nodes.iter().any(|(_, n)| n.role() == Role::Switch && n.label() == Some(label_s.as_str()) && n.description().is_some_and(|d| d.contains(&lead_s))));
+                    continue;
+                }
                 let sentence = tree
                     .nodes
                     .iter()

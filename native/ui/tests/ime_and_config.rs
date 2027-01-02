@@ -825,7 +825,12 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
         nodes.iter().filter(|(_, n)| n.role() == role).filter_map(|(_, n)| n.label().map(str::to_owned)).collect()
     };
     // The translation page, then the appearance page, which the rest of the test reads.
+    let closed = ctx.accessibility().nodes;
+    assert!(!named(&closed, Role::PasswordInput).iter().any(|name| name.starts_with("DeepL")));
+    assert!(app.settings_frame_mut().open_setting("translation.deepl_auth_key"));
+    for _ in 0..8 { let _ = ctx.frame(&mut target, &mut app); }
     let translation = ctx.accessibility().nodes;
+    assert!(translation.iter().any(|(_, n)| n.value() == Some("APIキーはEnterで保存")));
     assert_eq!(
         named(&translation, Role::ComboBox),
         ["言語プリセット", "あなたの言語", "相手の言語", "翻訳モデル", "AI翻訳の処理デバイス", "処理タイプ", "Plamoモデルを選択", "Geminiモデルを選択", "OpenAIモデルを選択", "Groqモデルを選択", "OpenRouterモデルを選択", "ChatGPTプランのモデル", "LM Studioモデルを選択", "Ollamaモデルを選択", "サーバーのモデル"]
@@ -1231,7 +1236,7 @@ fn settings_screen_shows_the_developer_tools_only_when_asked() {
     assert!(!has(&texts, "設定を読み込みました"), "diagnostic footer stays hidden without developer tools or errors");
     assert!(!buttons.iter().any(|name| name == "読み上げを停止"), "no idle stop: {buttons:?}");
     assert!(buttons.iter().any(|name| name == "ASTAROTの音声出力をミュート"));
-    assert!(has(&texts, "APIキーはEnterで保存します。ほかの変更は自動で保存します。"), "top bar immediate-apply notice stays visible");
+    assert!(has(&texts, "APIキーはEnterで保存します。ほかの変更は自動で保存します。"), "the heading hint keeps the save rules accessible");
 
     let (buttons, texts) = said(true);
     for name in ["今すぐ保存", "コアから再読み込み", "AUTH_KEYSを選択"] {
@@ -1455,12 +1460,11 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     assert!(frame_at(&mut ctx, &mut target, &mut app, 0).drawn);
     let _ = frame_at(&mut ctx, &mut target, &mut app, 16);
 
-    // The top bar shows the immediate-apply notice directly (DESIGN.md), while row descriptions
-    // stay out of sight in tooltips.
+    // Save instructions belong with the keys. General descriptions stay in tooltips.
     let nodes = ctx.accessibility().nodes;
     assert!(
-        nodes.iter().any(|(_, n)| n.value() == Some("APIキーはEnterで保存します。ほかの変更は自動で保存します。")),
-        "top bar immediate-apply notice should be visible"
+        !nodes.iter().any(|(_, n)| n.value() == Some("APIキーはEnterで保存します。ほかの変更は自動で保存します。")),
+        "the global save notice should be absent"
     );
     let hidden_descriptions = [
         "翻訳の処理に使うデバイス",
@@ -1715,7 +1719,7 @@ fn the_controls_of_a_row_with_a_description_carry_it() {
 }
 
 #[test]
-fn idle_settings_top_bar_keeps_mute_and_apply_notice_and_hides_stop_and_diagnostics() {
+fn idle_settings_top_bar_keeps_mute_and_hides_save_instructions_stop_and_diagnostics() {
     use cpui::accesskit::Role;
 
     let _language = astarot_i18n::testing::use_language("ja");
@@ -1735,7 +1739,7 @@ fn idle_settings_top_bar_keeps_mute_and_apply_notice_and_hides_stop_and_diagnost
     let nodes = ctx.accessibility().nodes;
     assert!(!nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some("読み上げを停止")));
     assert!(nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some("ASTAROTの音声出力をミュート")));
-    assert!(nodes.iter().any(|(_, n)| n.value() == Some("APIキーはEnterで保存します。ほかの変更は自動で保存します。")));
+    assert!(!nodes.iter().any(|(_, n)| n.value() == Some("APIキーはEnterで保存します。ほかの変更は自動で保存します。")));
     assert!(!nodes.iter().any(|(_, n)| n.value().is_some_and(|v| v.contains("設定を読み込みました"))));
 
     // On About without pending restarts, the immediate-apply notice is omitted.

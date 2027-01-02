@@ -787,7 +787,8 @@ impl DevicePage {
                                         ("speaker", LABEL, tr!(IN_USE, device = device), DESC, ACTION)
                                     }
                                 };
-                                let description = format!("{status}\n{desc}");
+                                ui.text(status).w_fill().text_size(theme.typography.description);
+                                let description = desc.to_string();
                                 let ready = link.is_some_and(CoreLink::is_ready);
                                 let row = ButtonRow { id, label, description: Some(&description), button, blocked: None };
                                 if button_row(ui, theme, page, &self.writes, ready, row)
@@ -1052,11 +1053,6 @@ impl DevicePage {
                         let host_refusal = if source == Source::Mic { self.writes.refusal("device.mic_host") } else { None };
                         let refusal = self.writes.refusal(source.auto_id()).or(host_refusal).or(self.writes.refusal(source.device_id()));
                         let reason = if loading { None } else if failed { Some(feedback::LIST_FAILED) } else { disconnected };
-                        if reason.is_none() && chosen_by_core {
-                            // Nothing is wrong: how to choose one is said in the look of a description.
-                            ui.text(tr!(feedback::MANUAL_DEVICE)).w_fill()
-                                .text_size(theme.typography.description).text_color(theme.palette.description_text);
-                        }
                         if let Some(reason) = reason {
                             segal_cpui::view!(ui, theme, {
                                 <status_readout tone={ReadoutTone::Warning} message={&reason.to_string()} />
@@ -1310,11 +1306,8 @@ impl DevicePage {
             },
         );
         if routing == "managed" {
-            // What to do in VRChat, and how the microphone is prepared.
-            segal_cpui::view!(ui, theme, {
-                <text>{tr!(voice::MANAGED_LEAD)}</text>
-            });
-            ui.text(tr!(voice::MANAGED_DETAILS)).text_size(small).text_color(quiet);
+            let hint = crate::resources_page::quiet_line_with_hint(ui, theme, &voice::MANAGED_LEAD.to_string(), &voice::MANAGED_DETAILS.to_string());
+            page.tab_stop(&hint);
         }
 
         let route = self.route.clone().unwrap_or(Value::Null);
