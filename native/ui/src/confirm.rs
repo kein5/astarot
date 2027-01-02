@@ -54,7 +54,11 @@ pub(crate) fn ask(
 /// outline on the dialog's own ground, so that all of them have the same edge.
 pub(crate) fn answers<R>(ui: &mut Ui<'_>, theme: &SegalTheme, body: impl FnOnce(&mut Ui<'_>) -> R) -> R {
     let base = ui.theme();
-    ui.with_theme(Theme { surface: theme.palette.dialog, ..base }, |ui| ui.flow().w_fill().gap(base.spacing).justify_end().children(body))
+    ui.key("dialog-footer", |ui| {
+        ui.with_theme(Theme { surface: theme.palette.dialog, ..base }, |ui| {
+            segal_cpui::dialog_footer(ui, theme, body)
+        })
+    })
 }
 
 /// Inline confirmation button that replaces Stop all or Quit in place for a short window.

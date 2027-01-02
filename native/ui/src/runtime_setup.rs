@@ -642,9 +642,9 @@ impl RuntimeSetup {
                 segal_cpui::view!(ui, theme, {
                     <separator />
                 });
-                crate::first_run::wrapped_checkbox(ui, theme, &mut review.consent, &text::CONSENT.to_string(), false);
+                segal_cpui::checkbox(ui, theme, &text::CONSENT.to_string(), &mut review.consent, false, false);
                 let (back_words, start_words) = (model_text::BACK.to_string(), text::START.to_string());
-                (back, start) = review_buttons(ui, theme.spacing.small, &back_words, &start_words, review.consent, busy);
+                (back, start) = review_buttons(ui, theme, &back_words, &start_words, review.consent, busy);
             });
         });
         fetch_flow::end_review(self, ui, review, (back, start), link, now);

@@ -1053,7 +1053,7 @@ impl TranslationPage {
             let mut consent = saved_consent;
             let consent_pending = self.writes.is_pending(rows::CHATGPT_PLAN_CONSENT);
             let consent_disabled = !ready || consent_pending;
-            ui.checkbox(&mut consent, tr!(text::chatgpt_plan::CONSENT_LABEL)).disabled(consent_disabled);
+            segal_cpui::checkbox(ui, theme, &tr!(text::chatgpt_plan::CONSENT_LABEL).to_string(), &mut consent, false, consent_disabled);
             if consent != saved_consent && !consent_disabled && let Some(link) = link {
                 self.writes.send_command(
                     link,
@@ -1153,7 +1153,7 @@ impl TranslationPage {
 
                     let mut consent = cfg.consent_confirmed;
                     let consent_disabled = !ready || self.writes.is_pending(rows::EXTERNAL_CLI_CONSENT);
-                    ui.checkbox(&mut consent, tr!(text::external_cli::CONSENT_LABEL)).disabled(consent_disabled);
+                    segal_cpui::checkbox(ui, theme, &tr!(text::external_cli::CONSENT_LABEL).to_string(), &mut consent, false, consent_disabled);
                     if consent != cfg.consent_confirmed && !consent_disabled && let Some(link) = link {
                         let req = ExternalCliTranslationRequest::from_request(&json!({ "consent_confirmed": consent }));
                         self.writes.send_command(link, rows::EXTERNAL_CLI_CONSENT, CoreCommand::SetExternalCliTranslation(req));
@@ -1337,9 +1337,9 @@ impl TranslationPage {
                                 }
                             </row>
                         });
-                        ui.checkbox(&mut agreed, tr!(text::ctranslate2_weight_type::CONFIRM_CHECK));
+                        segal_cpui::checkbox(ui, theme, &tr!(text::ctranslate2_weight_type::CONFIRM_CHECK).to_string(), &mut agreed, false, false);
                         let (no, yes) = (text::ctranslate2_weight_type::CONFIRM_CANCEL.to_string(), text::ctranslate2_weight_type::CONFIRM_SELECT.to_string());
-                        (cancel, agree) = review_buttons(ui, theme.spacing.small, &no, &yes, agreed, !ready);
+                        (cancel, agree) = review_buttons(ui, theme, &no, &yes, agreed, !ready);
                     }
                 </col>
             });

@@ -179,8 +179,8 @@ impl FontDownloads {
                 } else if state["downloaded"].get(&entry.id).is_some() {
                     ui.text(tr!(text::PRESENT)).w_fill();
                 }
-                crate::first_run::wrapped_checkbox(ui, theme, &mut review.agreed, &text::CONSENT.to_string(), false);
-                let (back, start) = review_buttons(ui, theme.spacing.small, &actions::BACK.to_string(), &actions::START.to_string(), review.agreed, busy);
+                segal_cpui::checkbox(ui, theme, &text::CONSENT.to_string(), &mut review.agreed, false, false);
+                let (back, start) = review_buttons(ui, theme, &actions::BACK.to_string(), &actions::START.to_string(), review.agreed, busy);
                 close = back;
                 if start {
                     review.failed = self.downloads.start(&serde_json::json!({

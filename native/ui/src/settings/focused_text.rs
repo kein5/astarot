@@ -1,5 +1,5 @@
 //! One transient keyboard draft in the foreground settings window.
-use super::{Arc, Duration, SegalTheme, SettingsApp, Ui, dialog, focus_when_shown};
+use super::{Arc, Duration, SegalTheme, SettingsApp, Ui, focus_when_shown};
 use crate::node_graph::catalog::display_kind_name;
 use astarot_i18n::keys::node_graph::stage2 as text;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -83,11 +83,17 @@ impl SettingsApp {
         let mut cancel = false;
         let mut submit = false;
         let title = text::KIND_FOCUSED_TEXT_INPUT.to_string();
-        dialog(ui, theme, DIALOG, &title, |ui| {
+        let options = segal_cpui::DialogOptions {
+            size: segal_cpui::DialogSize::Small,
+            close_button: false,
+            close_label: None,
+        };
+        segal_cpui::dialog_with(ui, theme, DIALOG, &title, options, |ui| {
             ui.column()
                 .w_fill()
                 .gap(theme.spacing.small)
                 .children(|ui| {
+                    let mut can_submit = None;
                     if let Some(route) = &draft.route {
                         ui.text(route).w_fill();
                         ui.text(text::FOCUSED_WARNING.to_string()).w_fill();
@@ -122,23 +128,30 @@ impl SettingsApp {
                         } else if invalid && !draft.body.is_empty() {
                             ui.text(text::FOCUSED_INVALID.to_string()).w_fill();
                         }
-                        let ready = foreground
-                            && !composing
-                            && !invalid
-                            && draft.pending.is_none();
-                        submit = ui
-                            .button(text::FOCUSED_SEND.to_string())
-                            .primary()
-                            .disabled(!ready)
-                            .clicked()
-                            && ready;
+                        can_submit = Some(
+                            foreground
+                                && !composing
+                                && !invalid
+                                && draft.pending.is_none(),
+                        );
                     } else {
                         ui.text(text::FOCUSED_APPLY.to_string()).w_fill();
                     }
-                    cancel = ui
-                        .button(text::FOCUSED_CANCEL.to_string())
-                        .outline()
-                        .clicked();
+                    segal_cpui::dialog_footer(ui, theme, |ui| {
+                        cancel = ui
+                            .button(text::FOCUSED_CANCEL.to_string())
+                            .outline()
+                            .clicked();
+                        if let Some(ready) = can_submit {
+                            submit = segal_cpui::widgets::primary_action(
+                                ui,
+                                &text::FOCUSED_SEND.to_string(),
+                                !ready,
+                            )
+                            .clicked()
+                                && ready;
+                        }
+                    });
                 });
         });
         if !ui.is_dialog_open(DIALOG)
@@ -269,6 +282,9 @@ mod tests {
             let body = host.0.focused_text.as_ref().unwrap().body.clone();
             assert_eq!(body.trim(), "今日🐈");
             assert!(rx.try_recv().is_err());
+            // dialog_footer places Cancel before Send; two Tabs move from the draft field to Send.
+            ctx.input.push_key(Key::Tab);
+            let _ = ctx.frame(screen, host);
             ctx.input.push_key(Key::Tab);
             let _ = ctx.frame(screen, host);
             ctx.input.push_key(Key::Enter);
@@ -296,6 +312,9 @@ mod tests {
                 }
                 assert_eq!(host.0.focused_text.as_ref().unwrap().body, message);
                 assert!(rx.try_recv().is_err());
+                // dialog_footer places Cancel before Send; two Tabs move from the draft field to Send.
+                ctx.input.push_key(Key::Tab);
+                let _ = ctx.frame(screen, host);
                 ctx.input.push_key(Key::Tab);
                 let _ = ctx.frame(screen, host);
                 ctx.input.push_key(Key::Enter);

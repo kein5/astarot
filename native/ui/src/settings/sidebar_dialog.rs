@@ -44,7 +44,7 @@ pub(super) fn show_sidebar_dialog(
     ui.dialog(SIDEBAR_DIALOG).title(title.to_string())
         .panel(|style| theme.panel_background(style).w(width).h(height).p(pad)
             .gap(theme.spacing.medium).bg(theme.palette.canvas)
-            .rounded(theme.radii.group).border(1., theme.palette.border))
+            .rounded(theme.radii.dialog).border(1., theme.palette.dialog_border))
         .children(|ui| {
             ui.column().absolute().top(pad * 0.5).right(pad).children(|ui| {
                 let close = sidebar::CLOSE_DIALOG.to_string();

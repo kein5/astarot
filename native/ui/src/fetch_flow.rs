@@ -518,15 +518,15 @@ pub(crate) fn review_in<R>(ui: &mut Ui<'_>, dialog: &str, review: &mut Option<R>
 
 /// The two buttons that end a review: Back, and Start once everything is agreed to. Back has
 /// the keyboard when the review opens, so that Enter starts nothing. Returns what was pressed.
-pub(crate) fn review_buttons(ui: &mut Ui<'_>, gap: f32, back: &str, start: &str, agreed: bool, busy: bool) -> (bool, bool) {
-    let mut pressed = (false, false);
-    ui.row().w_fill().gap(gap).justify_end().children(|ui| {
-        let back_button = ui.button(back).outline().response();
-        ui.focus_on_open(&back_button);
-        pressed.0 = back_button.clicked();
-        pressed.1 = segal_cpui::widgets::primary_action(ui, start, !agreed || busy).clicked() && agreed && !busy;
-    });
-    pressed
+pub(crate) fn review_buttons(ui: &mut Ui<'_>, theme: &SegalTheme, back: &str, start: &str, agreed: bool, busy: bool) -> (bool, bool) {
+    ui.key("dialog-footer", |ui| {
+        segal_cpui::dialog_footer(ui, theme, |ui| {
+            let back_button = ui.button(back).outline().response();
+            ui.focus_on_open(&back_button);
+            let started = segal_cpui::widgets::primary_action(ui, start, !agreed || busy).clicked() && agreed && !busy;
+            (back_button.clicked(), started)
+        })
+    })
 }
 
 #[cfg(test)]
