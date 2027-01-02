@@ -813,6 +813,45 @@ fn the_folds_open_and_close_and_keep_their_state() {
 }
 
 #[test]
+fn pointer_selection_does_not_flash_a_keyboard_highlight() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::with(SegalTheme::lilac(), 1100., 1000., false);
+    stage.wait(500);
+    let page = PageId::ExperimentalFeatures;
+    let row = stage.rect(Role::Link, &label(page));
+    stage.press_at(row.x + row.w / 2., row.y + row.h / 2.);
+    assert_eq!(stage.frame().page(), page);
+    let shot = |stage: &Stage, name: &str| {
+        let picture = stage.target.snapshot();
+        if let Some(folder) = std::env::var_os("ASTAROT_CPUI_FRAME_SHOTS_DIR") {
+            let file = std::path::PathBuf::from(folder).join(format!("{name}.png"));
+            std::fs::write(file, common::png(picture.width, picture.height, &picture.pixels)).unwrap();
+        }
+    };
+    // Sample the middle of the left edge, clear of icons and text. The lilac
+    // selection outline and keyboard ring are both brighter than the neutral row.
+    let outlined = |stage: &Stage, rect: Rect| {
+        let picture = stage.target.snapshot();
+        let y = (rect.y + rect.h / 2.) as usize;
+        let start = y * picture.width as usize + rect.x as usize;
+        picture.pixels[start - 3..start + 3].iter().any(|pixel| pixel & 0xff > 100)
+    };
+    shot(&stage, "release");
+    stage.frames(4);
+    shot(&stage, "click");
+    assert!(!outlined(&stage, row), "pointer selection drew a temporary outline");
+    stage.frames(20);
+    shot(&stage, "selected");
+    stage.ctx.input.pointer = None;
+    stage.ctx.input.keys.push(Key::Tab);
+    stage.frames(10);
+    shot(&stage, "keyboard");
+    let next = label(PageId::AboutVrct);
+    assert!(stage.is_focused(Role::Link, &next));
+    assert!(outlined(&stage, stage.rect(Role::Link, &next)), "Tab should show the focus ring");
+}
+
+#[test]
 fn a_fold_opens_at_once_under_reduced_motion_and_over_some_frames_without_it() {
     let _language = astarot_i18n::testing::use_language("en");
     let more = "More settings";

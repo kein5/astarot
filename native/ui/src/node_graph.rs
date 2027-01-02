@@ -498,13 +498,9 @@ impl NodeGraphViewState {
         self.view_state_loaded = true;
         self.settings.wiring_hint.seen = state.wiring_hint_seen;
         self.view_state = state;
-        let target_id = if self.view_state.last_plan_id == 0
-            || projects.saved.iter().any(|p| p.id == self.view_state.last_plan_id)
-        {
-            self.view_state.last_plan_id
-        } else {
-            0
-        };
+        let target_id = projects.saved.iter().find(|p| p.id == self.view_state.last_plan_id)
+            .or_else(|| projects.saved.first().filter(|_| projects.default_deleted))
+            .map_or(0, |p| p.id);
         self.begin_visit(Self::saved_session(target_id, projects));
         if let Some(vp) = self.view_state.viewport_for(target_id) {
             self.canvas.show_kept_view(vp);
@@ -868,10 +864,11 @@ impl NodeGraphViewState {
     }
 
     /// Puts the open workflow back to what its file holds. A new one, or one whose file is gone,
-    /// has nothing to go back to and gives way to the default.
+    /// gives way to the default or, if deleted, the first saved workflow.
     fn discard_edits(&mut self, projects: &Projects) {
         let Some(saved) = Self::saved_session(self.current_plan_id(), projects) else {
-            self.open_plan(0, projects);
+            let fallback = projects.saved.first().filter(|_| projects.default_deleted);
+            self.open_plan(fallback.map_or(0, |p| p.id), projects);
             return;
         };
         let lost = self.selected_node.as_ref().is_some_and(|id| !saved.project.graph.nodes.iter().any(|n| &n.id == id));
@@ -3356,6 +3353,7 @@ pub(crate) mod tests {
         p2.id = 2;
         p2.revision = 1;
         Projects {
+            default_deleted: false,
             default,
             active: None,
             local_stands_in: false,

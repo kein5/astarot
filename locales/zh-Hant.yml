@@ -1397,8 +1397,8 @@ config_page:
                 failed: "無法更新語音資料。檢視微型、模型和資料夾許可。"
             avatar_parameters:
                 label: "連線到您的Avatar的引數"
-                lead: "將應用狀態傳送到您的Avatar,並控制ASTAROT在OSC上。"
-                desc: "您的 avatar 需要為 ASTAROT 建立的引數(名稱顯示在下方當上)。ASTAROT 傳送語音、翻譯、語音變更和對話狀態到 OSC 目的地。您的 avatar 選單條紋可以轉換翻譯、文字到語音和單行條紋，並選擇語言，而 VRChat 執行在您的 PC 與 OSCQuery 上。"
+                lead: "透過 ASTAROT Avatar Link 顯示狀態並使用選單控制。"
+                desc: "在 Unity 中將 ASTAROT Avatar Link 預製物件加入虛擬形象，再將虛擬形象上傳至 VRChat。ASTAROT 透過 OSC 傳送朗讀、翻譯等狀態。若要使用選單控制，請在電腦上執行 VRChat，並在 ASTAROT 的進階設定中開啟 OSCQuery。"
                 state:
                     label: "傳送應用狀態"
                     desc: "文字到語音是否被聽到，是否翻譯正在執行，是否執行語音變換器(RVC)。"
@@ -1452,8 +1452,8 @@ config_page:
                 music: "(音樂 )"
             external_cli_translation:
                 label: "CLI 翻譯"
-                lead: "用本地CLI工具翻譯自己的語音。"
-                desc: "只為您的麥克風和聊天訊息提供外部CLI作為翻譯引擎。每個翻譯都會在一個空虛的臨時資料夾中進行一個單獨的過程，並具有最小的環境。ASTAROT 永遠不會讀取或儲存 CLI 證書。在允許之前，請檢查每個服務的條款。"
+                lead: "使用 Codex CLI 或 Claude Code 翻譯自己的發言。"
+                desc: "在電腦上安裝 Codex CLI 或 Claude Code 並登入，然後在「翻譯」設定中同意使用。自訂 CLI 需指定執行檔路徑。僅翻譯自己的麥克風輸入和聊天訊息。使用前請查看服務條款。"
 
     # The Updater page (#466, #1537): its other texts are under app_update.
     updater:

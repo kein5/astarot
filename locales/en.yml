@@ -1404,8 +1404,8 @@ config_page:
                 failed: "Could not update voice data. Check the microphone, the model and folder permissions."
             avatar_parameters:
                 label: "Link with your avatar's parameters"
-                lead: "Send app state to your avatar and control ASTAROT over OSC."
-                desc: "Your avatar needs parameters made for ASTAROT (names appear below when on). ASTAROT sends speech, translation, voice changer and proxy conversation state to the OSC destination. Your avatar menu toggles can switch translation, text to speech and single-line captions and choose languages while VRChat runs on your PC with OSCQuery on."
+                lead: "Show status and use menu controls with ASTAROT Avatar Link."
+                desc: "In Unity, add the ASTAROT Avatar Link prefab to your avatar and upload it to VRChat. ASTAROT sends speech and translation status over OSC. To use menu controls, run VRChat on your PC and enable OSCQuery in ASTAROT’s Advanced settings."
                 state:
                     label: "Send the app's state"
                     desc: "Whether text to speech is being heard, whether translation is on and whether the voice changer (RVC) is running."
@@ -1459,8 +1459,8 @@ config_page:
                 music: "[Music]"
             external_cli_translation:
                 label: "External CLI translation"
-                lead: "Translate your own speech with a local CLI tool."
-                desc: "Adds External CLI as a translation engine for your microphone and chat messages only. Each translation runs one isolated process in an empty temporary folder with a minimal environment. ASTAROT never reads or stores CLI credentials. Check each service's terms before enabling."
+                lead: "Translate your speech with Codex CLI or Claude Code."
+                desc: "Install Codex CLI or Claude Code on your PC, sign in, and give consent in Translation settings. For a custom CLI, specify the executable path. Only your microphone input and chat messages are translated. Check the service terms before use."
 
     # The Updater page (#466, #1537): its other texts are under app_update.
     updater:
@@ -3316,7 +3316,7 @@ talk_ai:
     key_gemini:
         label: "Gemini API key"
         desc: "The key for Gemini Live, from your Google account. It is kept apart from the other keys. A saved key is not shown on screen."
-    # Gemini Live's model (#1504): ASTAROT names none; the user enters one from Google's list of Live API models.
+    # Gemini Live's model (#1504): there is no default; the user enters one from Google's list of Live API models.
     gemini_model:
         label: "Gemini Live model"
         desc: "The name of a Gemini model that supports the Live API, as Google lists it (with or without \"models/\"). Gemini Live cannot start until one is entered."
@@ -3827,6 +3827,8 @@ talk_ai:
     # that is not running than a network that is down.
     errors_local:
         talk_unreachable: "Check that vLLM-Omni is running: nothing answered at the address. Then check the server address."
+    errors_gemini:
+        talk_session_refused: "Gemini Live rejected the settings. Check that \"Gemini Live model\" names a model that supports the Live API, such as gemini-live-1."
 
 # What the app uses of the PC now (#1924): the readout at the foot of the main window's rail and
 # its breakdown. The limit is a memory's size less what is left for VRChat and the other apps

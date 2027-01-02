@@ -1402,8 +1402,8 @@ config_page:
                 failed: "声のデータを更新できませんでした。マイクとモデル、フォルダーの権限を確認してください。"
             avatar_parameters:
                 label: "アバターのパラメーターと連携する"
-                lead: "OSCでアバターへ状態を送り、アバターから操作できます。"
-                desc: "アバターにASTAROT用のパラメーターが要ります（オンにすると下で名前を設定できます）。読み上げ中、翻訳、ボイスチェンジャー、代理会話の状態をOSCの送信先へ送ります。アバターのメニューのトグルで翻訳、テキスト読み上げ、一行の字幕を切り替え、言語を選べます。トグルはお使いのPCでVRChatが動いていてOSCQueryがオンの間だけ働きます。"
+                lead: "ASTAROT Avatar Linkで状態を表示し、メニューから操作します。"
+                desc: "UnityでASTAROT Avatar Linkのプレハブをアバターに追加し、VRChatにアップロードします。OSCで読み上げや翻訳などの状態を送ります。メニューから操作するには、PCでVRChatを起動し、ASTAROTの「高度な設定」でOSCQueryをオンにします。"
                 state:
                     label: "アプリの状態を送る"
                     desc: "読み上げが聞こえているかどうか、翻訳がオンかどうか、ボイスチェンジャー（RVC）が動いているかどうかです。"
@@ -1457,8 +1457,8 @@ config_page:
                 music: "[音楽]"
             external_cli_translation:
                 label: "外部CLI翻訳"
-                lead: "ローカルCLIで自分の発言を翻訳します。"
-                desc: "自分のマイク入力とチャット入力だけを対象に、外部CLIを翻訳エンジンとして追加します。1回の翻訳ごとに空の一時フォルダと最小限の環境変数で隔離したプロセスを1つ起動します。ASTAROTはCLIの認証情報を読み取りも保存もしません。使う前に各サービスの規約を確かめてください。"
+                lead: "Codex CLIやClaude Codeで自分の発言を翻訳します。"
+                desc: "PCにCodex CLIかClaude Codeをインストールしてサインインし、「翻訳」で利用に同意します。カスタムCLIでは実行ファイルを指定します。対象は自分のマイク入力とチャットだけです。各サービスの利用規約を確認してください。"
 
     # The Updater page (#466, #1537): its other texts are under app_update.
     updater:
@@ -3815,6 +3815,8 @@ talk_ai:
     # 自分のサーバーのとき（#1524）。アドレスが応答しないのは、ネットワークよりもサーバーが起動していないことが多い。
     errors_local:
         talk_unreachable: "vLLM-Omniのサーバーが起動しているか確かめてください。アドレスから応答がありませんでした。そのうえで、サーバーのアドレスを確かめてください。"
+    errors_gemini:
+        talk_session_refused: "Gemini Liveが対話の設定を受け付けませんでした。「Gemini Liveのモデル」にLive API対応のモデル名（例：gemini-live-1）が入っているか確認してください。"
 
 # ASTAROTがPCをどれだけ使っているか（#1924）。メインウィンドウの左の列の下の表示とその内訳で
 # 使う。上限は、メモリの大きさからVRChatとほかのアプリに残す分（変えなければ4 GiB）を引いた量で、

@@ -166,10 +166,10 @@ impl ListTools {
     }
 }
 
-/// Where the row `id`, dropped at `to` among the rows `shown`, goes among all of them: the built-in
-/// workflow, then the `saved` ones. It lands beside the rows it was dropped between.
-pub(super) fn place_among_all(saved: &[u64], shown: &[u64], id: u64, to: usize) -> usize {
-    let all: Vec<u64> = std::iter::once(0).chain(saved.iter().copied()).filter(|&row| row != id).collect();
+/// Where the row `id`, dropped at `to` among the rows `shown`, goes in the full list.
+/// Include the built-in row in `listed` only while it belongs to the list.
+pub(super) fn place_among_all(listed: &[u64], shown: &[u64], id: u64, to: usize) -> usize {
+    let all: Vec<u64> = listed.iter().copied().filter(|&row| row != id).collect();
     let place = |row: u64| all.iter().position(|&other| other == row);
     let others: Vec<u64> = shown.iter().copied().filter(|&row| row != id).collect();
     let at = |index: usize| others.get(index).copied().and_then(place);
@@ -200,7 +200,8 @@ mod tests {
 
     #[test]
     fn a_row_dropped_in_a_narrowed_list_lands_beside_the_rows_it_was_dropped_between() {
-        let saved = [1, 2, 3, 4, 5];
+        let saved = [0, 1, 2, 3, 4, 5];
+        assert_eq!(place_among_all(&saved[1..], &[2, 4, 5], 5, 0), 1);
         for (shown, id, to, place) in [
             // With every row shown, nothing changes.
             (&[0, 1, 2, 3, 4, 5][..], 4, 1, 1),
@@ -293,6 +294,18 @@ mod tests {
         shown.frames(2);
         assert!(shown.0.view.sidebar.tools.typing());
         assert_eq!(name(&shown), "Edited");
+    }
+
+    #[test]
+    fn deleting_the_only_workflow_keeps_new_workflow_available() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let mut shown = open_sidebar((1000., 720.), 100);
+        shown.0.projects.saved.clear();
+        shown.0.projects.default_deleted = true;
+        shown.frames(4);
+        assert!(listed(&shown).is_empty());
+        shown.click(ng::stage2::NEW_WORKFLOW);
+        assert!(shown.0.view.template_dialog.open);
     }
 
     #[test]

@@ -133,7 +133,8 @@ impl SettingsApp {
         state.audience.failed.extend(self.switches.refusal().map(|refusal| (refusal.feature, refusal.words())));
         let projects = self.io_flow.projects(controller, !self.io_flow.has_library());
         let observed = state.observed();
-        let rows = observed.rows(&projects.saved);
+        // The tray reports the current route even when its library entry was deleted.
+        let rows = observed.rows(&projects.saved, false);
         let current = observed.current();
         let Some(row) = rows.iter().find(|row| row.id == current.id) else { return Said::default() };
         let (hold, mic_on) = (self.capture_hold(), self.mic_is_on(&mic));

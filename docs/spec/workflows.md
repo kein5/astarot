@@ -11,7 +11,7 @@ The screen is `NodeGraphView` in `native/ui/src/node_graph.rs` and the files in 
 | Term | Meaning |
 |---|---|
 | Workflow | A named set of nodes and wires that decides where each input goes. It is saved as `<id>.astarot-graph.json` |
-| Default workflow | The built-in workflow at the top of the list. It is made from the current settings, cannot be edited or deleted, and is the one in use after each launch |
+| Default workflow | The built-in workflow at the top of the list. It is made from the current settings, cannot be edited, and is the one in use after each launch |
 | Node | One input, one processing step or one output on the canvas |
 | Wire | A connection from an output port to an input port of the same type |
 | Open | The workflow is on the canvas. Opening one changes nothing that runs |
@@ -77,14 +77,15 @@ Notices and warnings appear in the bottom bar, one at a time on one line (decide
 
 ## The list of workflows
 
-The default workflow is always first. The saved workflows follow in the order the user gave them. The open workflow comes last while it has no saved file.
+The default workflow comes first until the user deletes its row. The saved workflows follow in the order the user gave them. The open workflow comes last while it has no saved file.
 
 - **Row.** A row holds a mark, the name and the switch. Under the name of the workflow that is on stand the [icons of its inputs and outputs](#what-the-graph-shows-while-it-runs) (decided on 2026-12-23). Rows are plain. Only the row of the open workflow stands on the theme's color, from its mark to its switch (decided on 2026-12-23). A row under the pointer gets a quiet ground. When the keyboard moves to a row, a ring goes around it and its color stays. A press adds no ring. A press in the gap between two rows still reaches a name. The switch is drawn smaller than those of the settings up to a UI size of 100%, and grows to their size at 125%. The area that takes a press is no smaller than theirs. The heading over the rows is as large as the names and differs from them by its weight. It reads "Workflows" at every UI size (decided on 2026-12-24), and its words start in line with the marks. It is no selected row: like the other rows it is plain, with a quiet ground under the pointer (decided on 2026-12-24). Pressing the name opens the workflow. The switch starts or stops it. The [mark](#what-the-graph-shows-while-it-runs) shows the state. A dot follows the name while there are unsaved edits. The tooltip and screen readers give the state in words: the number of nodes, how many of them run, the state of the microphone, and the inputs and outputs by name.
-- **Commands of a row.** A right click or Shift+F10 opens "Rename", "Duplicate", "Export to a file" and "Delete workflow". The default workflow offers only "Duplicate" and "Export to a file". A workflow that was never saved offers only "Rename" and "Duplicate". It goes away when the user leaves it without saving.
+- **Commands of a row.** A right click or Shift+F10 opens "Rename", "Duplicate", "Export to a file" and "Delete workflow". The default workflow offers all except "Rename". A workflow that was never saved offers only "Rename" and "Duplicate". It goes away when the user leaves it without saving.
 - **Order.** The user drags a row, or chooses the move command and uses the arrow keys, Enter and Escape. Only saved workflows move.
 - **Search.** The magnifier opens to its left into a field and is the right end of it while it is open. The magnifier keeps its place, and nothing below it moves. The list then shows only the names that hold every word typed, whatever their case and width, and one line in words when there are none. Escape in the field, or the magnifier again, closes it and shows every row. A row moved while the list is narrowed goes beside the rows it was dropped between, past the ones that are left out.
 - **Heading.** A press anywhere on the heading folds the list under it, and another opens it again (decided on 2026-12-24). It leads to no other screen. The arrow at its right end shows which of the two comes next, and takes the keyboard. "+" shows left of the arrow only while the pointer is on the heading or the keyboard is on one of its two buttons (decided on 2026-12-24). Its room stays, so nothing moves. A right click, or Shift+F10 on one of the buttons, opens the menu of the list (decided on 2026-12-24): "Sort by name", "Sort by newest", "New workflow" and "Import from a file". A sort changes the order of the saved workflows once, and "Restore the previous order" is there until that order changes again or the app quits. With fewer than two saved workflows there is nothing to sort, and the menu has only the last two. In the collapsed sidebar the icon of the workflows has the same menu, and "+" stays visible below it. The warnings under the list stay. Folding ends the search, and the search and "+" open the list. The app always starts with the list open. The page that the collapsed sidebar opens has every workflow, whatever is searched for or folded here.
-- **Delete.** The workflow that is open or applied, one with unsaved edits, one that cannot be read and one with a node this version does not know are not deleted. "Undo last deletion" brings the last one back until another is deleted or the app quits. The ID of a deleted workflow is never given to another one.
+- **Delete.** For saved workflows, the one that is open or applied, one with unsaved edits, one that cannot be read and one with a node this version does not know are not deleted. "Undo last deletion" brings the last one back until another is deleted or the app quits. The ID of a deleted workflow is never given to another one.
+- **Delete the default workflow.** When it is stopped, the user can delete its row even with its graph open. The same confirmation and undo apply. If the graph was open, the first saved workflow opens without starting. With no saved workflow, the canvas still shows the settings route. The row stays out of the list across restarts and updates. The startup route and the templates stay available. The control panel and VR panel still show the route while it runs so the user can stop it.
 - **Unreadable file.** A workflow whose file cannot be read has no row. A warning under the list gives its number, and ASTAROT does not write over the file. In the control panel and the VR panel, one that is on keeps its row, so it can be turned off there.
 - **Unsupported nodes.** A workflow with a node this version does not know opens read-only, and its file stays as it is.
 
@@ -99,7 +100,7 @@ Both are dialogs of the main window (`node_graph/share.rs`). What a file holds i
 
 ## The control panel
 
-The control panel follows the workflow that is on (decided on 2026-12-24). It shows the running workflow, else the one that is applied, and the default workflow at first (`native/ui/src/panel/workflows.rs`).
+The control panel follows the workflow that is on (decided on 2026-12-24). It shows the running workflow, else the one that is applied, and the default workflow at first unless its row was deleted (`native/ui/src/panel/workflows.rs`).
 
 It is for quick operation only (decided on 2026-12-24): what needs more than one press is set in the settings or on the nodes.
 
@@ -398,7 +399,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 | 用語 | 意味 |
 |---|---|
 | ワークフロー | 入力ごとの行き先を決めるノードと線の組。名前を付けて`<id>.astarot-graph.json`に保存する |
-| 既定のワークフロー | 一覧の先頭にある組み込みのワークフロー。今の設定から作る。編集も削除もできない。起動のたびにこれを適用する |
+| 既定のワークフロー | 一覧の先頭にある組み込みのワークフロー。今の設定から作る。直接は編集できない。起動のたびにこれを適用する |
 | ノード | キャンバスの上の1つの入力、処理、出力 |
 | 線 | 出力ポートから同じ型の入力ポートへの接続 |
 | 開いている | キャンバスに表示している。開いても、動いているものは変わらない |
@@ -464,14 +465,15 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 
 ## ワークフローの一覧
 
-先頭は必ず既定のワークフローである。その下に、保存したワークフローを利用者が決めた順で並べる。開いているワークフローに保存先のファイルがない間は、それを最後に出す。
+既定のワークフローは行を削除するまで先頭にある。その下に、保存したワークフローを利用者が決めた順で並べる。開いているワークフローに保存先のファイルがない間は、それを最後に出す。
 
 - **行。** 状態の印、名前、スイッチを置く。オンのワークフローだけは、名前の下に[入力と出力のアイコン](#動作中の表示)を並べる（2026-12-23の決定）。行に地の色は付けない。開いているワークフローの行だけは、印からスイッチまでをテーマの色の地に載せる（2026-12-23の決定）。ポインターの下の行には、控えめな地が付く。キーボードで行へ移ると行のまわりに枠が付き、地の色は変わらない。押しただけでは枠は付かない。行と行の隙間を押しても、名前を押したことになる。スイッチは、表示100%までは設定のスイッチより小さく描き、125%で同じ大きさになる。押せる範囲は設定のスイッチより狭くしない。一覧の見出しの文字は名前と同じ大きさで、太さで見分ける。見出しの言葉は、表示の大きさによらず「ワークフロー」とし（2026-12-24の決定）、文字は印と同じ位置から始める。見出しは選択中の行ではないので、ほかの行と同じく地の色を付けず、ポインターが上にある間だけ控えめな地を付ける（2026-12-24の決定）。名前を押すと開く。スイッチは開始と停止である。[印](#動作中の表示)が状態を示す。未保存の変更がある間は、名前の後ろに点を付ける。ツールチップと読み上げでは、ノードの数、動作中の数、マイクの状態、入力と出力の名前を言葉で伝える。
-- **行の操作。** 右クリックかShift+F10で「名前を変更」「複製」「ファイルに書き出す」「ワークフローを削除」を開く。既定のワークフローで選べるのは「複製」と「ファイルに書き出す」だけである。一度も保存していないワークフローで選べるのは「名前を変更」と「複製」だけである。保存せずに離れると消える。
+- **行の操作。** 右クリックかShift+F10で「名前を変更」「複製」「ファイルに書き出す」「ワークフローを削除」を開く。既定のワークフローでは「名前を変更」以外を選べる。一度も保存していないワークフローで選べるのは「名前を変更」と「複製」だけである。保存せずに離れると消える。
 - **並べ替え。** 行をドラッグするか、「並べ替え」を選んで矢印キー、Enter、Escで動かす。動かせるのは保存したワークフローだけである。
 - **検索。** 虫眼鏡を押すと左へ広がって入力欄になり、開いている間は虫眼鏡がその右端になる。虫眼鏡の位置と、下の表示は動かない。一覧には、入力した語をすべて名前に含むワークフローだけを出す。大文字と小文字、全角と半角は区別しない。1つもないときは、その旨を1行で出す。欄でEscを押すか、もう一度虫眼鏡を押すと欄を閉じ、すべての行に戻る。絞り込んでいる間に動かした行は、隠れた行を越えて、置いた場所の前後の行の隣に入る。
 - **見出し。** 見出しのどこを押しても一覧を見出しの下に畳み、もう一度押すと開く（2026-12-24の決定）。ほかの画面へは移らない。右端の矢印が次の動きを示し、キーボードのフォーカスを受ける。「+」は矢印の左に、ポインターが見出しの上にある間か、フォーカスが見出しの2つのボタンのどちらかにある間だけ出す（2026-12-24の決定）。場所は空けておくので、ほかのものは動かない。見出しを右クリックするか、ボタンの上でShift+F10を押すと、一覧の操作のメニューが開く（2026-12-24の決定）。中身は「名前の順に並べ替える」「新しい順に並べ替える」「ワークフローを新規作成」「ファイルから取り込む」である。並べ替えは、保存したワークフローの順番を1回だけ変える。「元の並びに戻す」は、その順番がまた変わるか、アプリを終了するまで選べる。保存したワークフローが2つに満たなければ並べ替えるものがないので、あとの2つだけを出す。畳んだサイドバーでは、ワークフローのアイコンに同じメニューがあり、その下の「+」は常に表示する。一覧の下の警告は畳んでも残る。畳むと検索は終わり、検索か「+」を押すと一覧が開く。アプリの起動時は必ず開いている。畳んだサイドバーから開く一覧のページには、ここでの検索や折り畳みに関係なく、すべてのワークフローを出す。
-- **削除。** 開いているもの、適用中のもの、未保存の変更があるもの、読めないもの、この版が知らないノードを含むものは削除しない。「直前の削除を取り消す」は、次に削除するかアプリを終了するまで使える。削除したワークフローの番号は、ほかのワークフローに使わない。
+- **削除。** 保存したワークフローのうち、開いているもの、適用中のもの、未保存の変更があるもの、読めないもの、この版が知らないノードを含むものは削除しない。「直前の削除を取り消す」は、次に削除するかアプリを終了するまで使える。削除したワークフローの番号は、ほかのワークフローに使わない。
+- **既定のワークフローの削除。** 停止中なら、グラフを開いたままでも行を削除できる。確認と取り消しの操作は同じである。グラフを開いていた場合は、保存した先頭のワークフローを開く。実行はしない。保存したものがなければ、キャンバスには設定から作った経路を引き続き表示する。再起動や更新でも行は一覧に戻らない。起動時の経路とテンプレートは変わらない。コントロールパネルとVRパネルでは、停止できるように動作中の経路を表示する。
 - **読めないファイル。** ファイルを読めないワークフローの行は出ない。一覧の下の警告に番号を出し、ファイルは上書きしない。コントロールパネルとVRのパネルでは、オンになっている間だけ行を残し、そこからオフにできる。
 - **未対応のノード。** この版が知らないノードを含むワークフローは読み取り専用で開き、ファイルを変えない。
 
@@ -486,7 +488,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 
 ## コントロールパネル
 
-コントロールパネルは、オンのワークフローに合わせて中身が変わる（2026-12-24の決定）。動作中のワークフローを出し、なければ適用中のものを出す。初めは既定のワークフローである（`native/ui/src/panel/workflows.rs`）。
+コントロールパネルは、オンのワークフローに合わせて中身が変わる（2026-12-24の決定）。動作中のワークフローを出し、なければ適用中のものを出す。行を削除していなければ初めは既定のワークフローである（`native/ui/src/panel/workflows.rs`）。
 
 すぐに済む操作だけを置く（2026-12-24の決定）。1回押すだけで済まないものは、設定かノードで決める。
 

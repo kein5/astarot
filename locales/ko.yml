@@ -1397,8 +1397,8 @@ config_page:
                 failed: "음성 데이터를 업데이트 할 수 없습니다. 마이크, 모델 및 폴더 허가를 확인합니다."
             avatar_parameters:
                 label: "아바타의 매개 변수와 연결"
-                lead: "애플리케이션 상태를 아바타로 보내고 ASTAROT을 OSC 위로 제어합니다."
-                desc: "아바타는 ASTAROT을 위해 만들어진 매개 변수를 필요로합니다 (이름은 아래에 나타납니다). ASTAROT은 음성, 번역, 음성 변환기 및 프로시 대화 상태를 OSC 목적지로 전송합니다. 아바타 메뉴 타그글은 번역, 텍스트에서 음성 및 단일 라인 캡션을 전환하고 언어를 선택할 수 있으며, VRChat은 OSCQuery와 함께 PC에서 실행됩니다."
+                lead: "ASTAROT Avatar Link로 상태를 표시하고 메뉴에서 조작합니다."
+                desc: "Unity에서 아바타에 ASTAROT Avatar Link 프리팹을 추가하고 VRChat에 업로드하세요. OSC로 음성 읽기와 번역 등의 상태를 보냅니다. 메뉴에서 조작하려면 PC에서 VRChat을 실행하고 ASTAROT의 고급 설정에서 OSCQuery를 켜세요."
                 state:
                     label: "앱의 상태를 보내기"
                     desc: "텍스트에서 음성까지 듣고 있는지, 번역이 진행되고 있는지, 음성 변환기(RVC)가 실행되고 있는지 여부."
@@ -1452,8 +1452,8 @@ config_page:
                 music: "[음악의 곡]"
             external_cli_translation:
                 label: "외부 CLI 번역"
-                lead: "현지 CLI 도구로 자신의 음성을 번역하세요."
-                desc: "외부 CLI을 마이크와 채팅 메시지에 대한 번역 엔진으로만 추가합니다. 각 번역은 최소한의 환경을 가진 빈 임시 폴더에서 하나의 고립 된 프로세스를 실행합니다. ASTAROT은 절대 CLI 인증서를 읽거나 저장하지 않습니다. 사용하기 전에 각 서비스의 조건을 확인하세요."
+                lead: "Codex CLI나 Claude Code로 내 발언을 번역합니다."
+                desc: "PC에 Codex CLI나 Claude Code를 설치하고 로그인한 뒤 번역 설정에서 사용에 동의하세요. 사용자 지정 CLI는 실행 파일 경로를 지정하세요. 내 마이크 입력과 채팅만 번역합니다. 사용 전에 서비스 약관을 확인하세요."
 
     # The Updater page (#466, #1537): its other texts are under app_update.
     updater:

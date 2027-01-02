@@ -202,6 +202,7 @@ pub struct VrUi {
     revision: u64,
     read_at: Option<Instant>,
     saved: Vec<Project>,
+    default_deleted: bool,
     held: Vec<Feature>,
     files_read_at: Option<Instant>,
     /// The page the panel is on, or opens with.
@@ -232,7 +233,7 @@ impl VrUi {
         Self {
             controller, fonts, launcher, launcher_canvas: None, panel, panel_canvas: None,
             view: PaneView::default(), revision: 0,
-            read_at: None, saved: Vec::new(), held: Vec::new(), files_read_at: None,
+            read_at: None, saved: Vec::new(), default_deleted: false, held: Vec::new(), files_read_at: None,
             page: Page::default(), armed_stop: None, switches: FeatureSwitches::new(), starts: None, epoch: 0,
             log: IoLog::default(), heard: Notices::new(), notices: NoticeList::default(),
             plugin_action_notices: Arc::new(std::sync::Mutex::new(Vec::new())),
@@ -436,6 +437,7 @@ impl VrUi {
         if self.files_read_at.is_none_or(|at| now.saturating_duration_since(at) >= FLOW_EVERY) {
             self.files_read_at = Some(now);
             self.saved = core.workflow_library().0;
+            self.default_deleted = core.default_workflow_deleted(0);
             self.held = held_back(core);
         }
         let state = CoreState::read(&controller, &snap, &self.held);
@@ -451,7 +453,7 @@ impl VrUi {
             let chat = io::chat(core.config(), observed.default, observed.applied.unwrap_or(observed.default));
             io::Reading { controller: &controller, switches, inputs: &inputs, audience, writes, chat, captions_hidden, offline, now }.all()
         };
-        let rows = observed.rows(&self.saved);
+        let rows = observed.rows(&self.saved, self.default_deleted);
         let busy = state.files.stopping || self.panel.flow.switching();
         // A press that was refused does not hide that something may still be running.
         let notices = if busy {
