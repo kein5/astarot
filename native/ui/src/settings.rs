@@ -2470,9 +2470,6 @@ impl App for SettingsApp {
                         });
                         segal_cpui::setting_surface::scroll_edges(ui, theme.palette.canvas, &area, &rows);
                     });
-                    let bar_cx = NodeGraphContext { width: size.0 - 2. * theme.spacing.medium, ..workspace_cx };
-                    let blocked = self.has_global_dialog_open(ui);
-                    self.node_graph.status_bar(ui, &bar_cx, true, blocked, &mut graph_actions);
                 });
             }
             if !ui.is_dialog_open(SIDEBAR_DIALOG) {
@@ -4196,13 +4193,15 @@ impl SettingsApp {
                 theme,
                 &tr!(text::voice_route::TITLE).to_string(),
                 |ui| {
-                    let phase_tone = match snap.phase {
-                        RealtimePhase::Listening | RealtimePhase::Translated => ReadoutTone::Active,
-                        RealtimePhase::Error => ReadoutTone::Failed,
+                    use crate::io_switch::{Io, IoState, indicator, on_or_off as switch};
+                    use text::voice_route as route;
+                    let phase = match snap.phase {
+                        RealtimePhase::Listening | RealtimePhase::Translated => IoState::On,
+                        RealtimePhase::Error => IoState::Failed,
                         RealtimePhase::Initializing
                         | RealtimePhase::Starting
-                        | RealtimePhase::Stopping => ReadoutTone::Warning,
-                        RealtimePhase::Idle | RealtimePhase::Stopped => ReadoutTone::Info,
+                        | RealtimePhase::Stopping => IoState::Moving,
+                        RealtimePhase::Idle | RealtimePhase::Stopped => IoState::Off,
                     };
                     let on_or_off = |on: bool| {
                         if on { main_page::STATE_TEXT_ENABLED } else { main_page::STATE_TEXT_DISABLED }
@@ -4216,17 +4215,27 @@ impl SettingsApp {
                     } else {
                         on_or_off(false)
                     };
-                    let summary = tr!(
-                        text::voice_route::SUMMARY,
-                        state = snap.phase.label().to_string(),
-                        utterances = snap.utterance_count,
-                        captions = caption_label.to_string(),
-                        chatbox = on_or_off(snap.send_to_chatbox).to_string(),
-                        tts = on_or_off(snap.tts_enabled).to_string(),
-                    )
-                    .to_string();
-                    segal_cpui::view!(ui, theme, {
-                        <status_readout tone={phase_tone} message={&summary} />
+                    let captions = if !snap.caption_overlay_available {
+                        IoState::Blocked
+                    } else if snap.caption_overlay_enabled && !snap.caption_overlay_open {
+                        IoState::Moving
+                    } else {
+                        switch(snap.caption_overlay_open).0
+                    };
+                    ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
+                        for (io, state, label) in [
+                            (Some(Io::Mic), phase, tr!(route::INDICATOR_STATE, state = snap.phase.label().to_string())),
+                            (None, IoState::Off, tr!(route::INDICATOR_UTTERANCES, utterances = snap.utterance_count)),
+                            (Some(Io::Captions), captions, tr!(route::INDICATOR_CAPTIONS, captions = caption_label.to_string())),
+                            (Some(Io::Chatbox), switch(snap.send_to_chatbox).0, tr!(route::INDICATOR_CHATBOX, chatbox = on_or_off(snap.send_to_chatbox).to_string())),
+                            (Some(Io::Speech), switch(snap.tts_enabled).0, tr!(route::INDICATOR_TTS, tts = on_or_off(snap.tts_enabled).to_string())),
+                        ] {
+                            let shown = indicator(ui, theme, io, state, label.to_string());
+                            page.tab_stop(&shown);
+                            if io.is_none() {
+                                ui.text(snap.utterance_count.to_string());
+                            }
+                        }
                     });
 
                     let changing = self.mic_model_changing();

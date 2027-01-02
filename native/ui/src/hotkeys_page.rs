@@ -933,7 +933,7 @@ impl HotkeysPage {
                             let open = ui.with_theme(s, |ui| {
                                 ui.button("")
                                     .w(side)
-                                    .icon(cpui::IconName::ExternalLink)
+                                    .icon(cpui::IconName::ArrowRight)
                                     .icon_only()
                                     .small()
                                     .outline()

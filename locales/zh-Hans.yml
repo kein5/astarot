@@ -4189,7 +4189,11 @@ cpui:
         # The group that starts and stops speech recognition and switches its outputs.
         voice_route:
             title: "实时声音"
-            summary: "状态：{{state}} | 发言：{{utterances}} | 字幕：{{captions}} | 聊天框：{{chatbox}} | TTS：{{tts}}"
+            indicator_state: "状态：{{state}}"
+            indicator_utterances: "发言：{{utterances}}"
+            indicator_captions: "字幕：{{captions}}"
+            indicator_chatbox: "聊天框：{{chatbox}}"
+            indicator_tts: "TTS：{{tts}}"
             # The {{captions}} of summary. When the overlay is off it says main_page.state_text_disabled.
             caption_unsupported: "未支持"
             caption_open: "展示"
@@ -4219,6 +4223,7 @@ cpui:
             # The languages of the default workflow, which new ones start with. A saved workflow has its own.
             languages_title: "默认工作流的语言"
             languages_description: "新的工作流也开始了这些语言。"
+            translator_setup: "暂无可用的翻译引擎。请选择引擎并在下方设置模型、API 密钥或服务器。"
             translator_unavailable: "灰色翻译器不能用这些语言或设置。API 关键和服务器在此页面下方。"
             instructions_description: "添加指示，当LLM翻译时"
             instructions_placeholder: "例子：翻译到平凡、自然语的日本语"

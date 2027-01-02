@@ -143,7 +143,7 @@ impl FontDownloads {
                 let Some(entry) = entries.iter().find(|item| item.id == review.selected) else { return };
                 let job = &state["jobs"][&entry.id];
                 ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
-                    if ui.button(entry.license.as_str()).ghost().response().clicked() {
+                    if ui.button(entry.license.as_str()).icon_end(cpui::IconName::ExternalLink).ghost().response().clicked() {
                         review.link_error = urls.open(&entry.licenses[0]).is_err();
                     }
                     let label = if review.expanded { text::HIDE_DETAILS } else { text::DETAILS };
@@ -155,7 +155,7 @@ impl FontDownloads {
                     ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
                         ui.text(&entry.notice).w_fill().text_size(theme.typography.description);
                         ui.text(tr!(text::DESTINATION)).w_fill().text_size(theme.typography.description);
-                        if ui.button(tr!(text::SOURCE, repo = &entry.repo)).ghost().response().clicked() {
+                        if ui.button(tr!(text::SOURCE, repo = &entry.repo)).icon_end(cpui::IconName::ExternalLink).ghost().response().clicked() {
                             let url = format!("https://github.com/{}/tree/{}", entry.repo, entry.revision);
                             review.link_error = urls.open(&url).is_err();
                         }

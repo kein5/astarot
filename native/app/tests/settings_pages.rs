@@ -2640,15 +2640,15 @@ fn the_languages_of_the_default_workflow_and_its_translator_are_set_on_the_trans
     stage.click(Role::Button, &swap);
     stage.frames_until("they are swapped", |stage| (field(stage, &yours), field(stage, &target)) == ("英語（アメリカ）".into(), "韓国語（韓国）".into()));
 
-    // The translators are in a menu: one that cannot be used now is there, and takes no press.
+    // No translator is ready. A compatible service can be selected for setup before it has a key.
     let opener = format!("{}: {}", text::TRANSLATOR, astarot_ui::language_settings::engine_label("CTranslate2"));
     stage.frames_until("the translator can be chosen", |stage| stage.find(Role::Button, &opener).is_some_and(|button| !button.is_disabled()));
     stage.click(Role::Button, &opener);
     let deepl = astarot_ui::language_settings::engine_label("DeepL_API");
     let listed = |stage: &Stage<Host>| [Role::MenuItem, Role::MenuItemCheckBox, Role::MenuItemRadio].into_iter().find_map(|role| stage.find(role, &deepl));
     stage.frames_until("the menu is open", |stage| listed(stage).is_some());
-    assert!(listed(&stage).unwrap().is_disabled(), "no key is saved for it");
-    assert!(stage.says(&own::TRANSLATOR_UNAVAILABLE.to_string()));
+    assert!(!listed(&stage).unwrap().is_disabled(), "DeepL is available for setup");
+    assert!(stage.says(&own::TRANSLATOR_SETUP.to_string()));
     stage.key(Key::Escape);
 
     // Another preset has languages of its own.

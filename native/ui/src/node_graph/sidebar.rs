@@ -407,7 +407,7 @@ impl NodeGraphViewState {
         let reserved = (164. + setup) * scale + pages;
         let tight = cx.height < reserved;
         // Too low a window for the page buttons and a row: they scroll with the rest.
-        let low = cx.height < 3. * (column.side + rail::GAP) + 100.;
+        let low = cx.height < rail::PAGES * (column.side + rail::GAP) + 100.;
         let changed = self.sidebar.compact != compact;
         if changed && !self.sidebar.collapsed {
             actions.push(NodeGraphAction::AutoWidth);
@@ -458,7 +458,6 @@ impl NodeGraphViewState {
                     data.retain(|row| self.sidebar.tools.finds(&row.name));
                 }
                 let navigation = |ui: &mut Ui<'_>| {
-                    ui.column().w_fill().pr(end).children(|ui| self.screen_buttons(ui, t, column, compact, blocked));
                     if compact {
                         column.show(ui, |ui| self.rail_heading(ui, cx, column, &shown, blocked, actions));
                         if !tight {
@@ -547,6 +546,9 @@ impl NodeGraphViewState {
         let t = cx.theme;
         // Record answers even when a dialog hides the bell and a stop may replace the answer.
         self.hear_answer(cx);
+        if ui.is_dialog_open(crate::settings::SIDEBAR_DIALOG) {
+            return None;
+        }
         let pending = self.stopping(cx);
         let mut bar = ui.theme();
         let growth = bar_growth(t);
@@ -571,25 +573,21 @@ impl NodeGraphViewState {
                 .children_with_response(|ui| {
                     // The bell, the mute and Stop keep their places, whatever is said beside them.
                     let armed = self.sidebar.armed_confirm.clone();
-                    if ui.is_dialog_open(crate::settings::SIDEBAR_DIALOG) {
-                        ui.column().w_fill().children(|_| {});
-                    } else {
-                        let armed_extra = if armed.is_some() { 96. * growth } else { 0. };
-                        let buttons = if graph { 3. } else { 2. } * (bar.control_height + gap) + armed_extra;
-                        let room = cx.width - 2. * super::EDGE - buttons;
-                        let kept = self.state_room(ui, cx, workflow);
-                        // Nothing is known of a core that does not answer.
-                        let active_workflow = self.sidebar.running.as_ref().or(cx.projects.active.as_ref()).unwrap_or(&cx.projects.default);
-                        let lights = if self.sidebar.offline { Default::default() } else { super::lights::Lights::of(cx, active_workflow) };
-                        let told = if self.sidebar.offline { None } else { self.bar_told_line(cx, active_workflow, &lights) };
-                        let lit = lights.width(t).min(room - kept).max(0.);
-                        let room = room - lit - if lights.is_empty() { 0. } else { gap };
-                        ui.row().w_fill().justify_end().items_center().children(|ui| {
-                            over = self.show_said(ui, cx, workflow, room, told, blocked, actions);
-                        });
-                        lights.show(ui, cx, &mut self.sidebar, lit, blocked, actions);
-                        self.bell(ui, cx, icons, blocked, actions);
-                    }
+                    let armed_extra = if armed.is_some() { 96. * growth } else { 0. };
+                    let buttons = if graph { 3. } else { 2. } * (bar.control_height + gap) + armed_extra;
+                    let room = cx.width - 2. * super::EDGE - buttons;
+                    let kept = self.state_room(ui, cx, workflow);
+                    // Nothing is known of a core that does not answer.
+                    let active_workflow = self.sidebar.running.as_ref().or(cx.projects.active.as_ref()).unwrap_or(&cx.projects.default);
+                    let lights = if self.sidebar.offline { Default::default() } else { super::lights::Lights::of(cx, active_workflow) };
+                    let told = if self.sidebar.offline { None } else { self.bar_told_line(cx, active_workflow, &lights) };
+                    let lit = lights.width(t).min(room - kept).max(0.);
+                    let room = room - lit - if lights.is_empty() { 0. } else { gap };
+                    ui.row().w_fill().justify_end().items_center().children(|ui| {
+                        over = self.show_said(ui, cx, workflow, room, told, blocked, actions);
+                    });
+                    lights.show(ui, cx, &mut self.sidebar, lit, blocked, actions);
+                    self.bell(ui, cx, icons, blocked, actions);
                     if graph {
                         let enabled = !blocked && cx.voice_ready && !cx.voice.resume_blocked();
                         if mute_button(ui, t, cx.voice, enabled).changed() {
@@ -647,48 +645,6 @@ impl NodeGraphViewState {
         stop
     }
 
-    /// Only full screens own the selection. Opening a dialog leaves the current screen in place.
-    fn screen_buttons(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, column: Column, compact: bool, blocked: bool) {
-        let mut selection = std::mem::take(&mut self.sidebar.selection);
-        let buttons = |ui: &mut Ui<'_>| {
-            for (screen, icon, name) in [
-                (Page::Graph, IconName::Diagram, ng::BACK_TO_GRAPH),
-                (Page::Log, IconName::History, words::LOG),
-            ] {
-                let current = self.sidebar.page == screen;
-                let name = name.to_string();
-                let selected = if current { words::SELECTED.to_string() } else { String::new() };
-                let button = selection.row(ui, theme, current, |ui, moving| {
-                    if compact {
-                        icon_button(ui, theme, column, icon, Words { name: &name, description: &selected, hint: &name }, current && !moving, !blocked)
-                    } else {
-                        column.named_button(ui, theme, icon, &name, &selected, current && !moving, !blocked)
-                    }
-                });
-                if screen == Page::Log && !blocked && std::mem::take(&mut self.sidebar.return_log) {
-                    ui.focus(&button);
-                }
-                self.sidebar.note(&button);
-                if current {
-                    if screen == Page::Log {
-                        self.sidebar.area.entry = Some(button);
-                    }
-                } else if button.clicked() && !blocked {
-                    if screen == Page::Log {
-                        self.sidebar.log.opened();
-                    }
-                    self.sidebar.page = screen;
-                }
-            }
-        };
-        if compact {
-            column.show(ui, buttons);
-        } else {
-            ui.column().w_fill().gap(rail::GAP).children(buttons);
-        }
-        self.sidebar.selection = selection;
-    }
-
     fn page_buttons(
         &mut self,
         ui: &mut Ui<'_>,
@@ -716,6 +672,18 @@ impl NodeGraphViewState {
                     ui.focus(button);
                 }
             };
+            let in_log = self.sidebar.page == Page::Log;
+            let log = self.sidebar.selection.row(ui, theme, in_log, |ui, moving| {
+                page(ui, IconName::History, words::LOG, in_log && !moving)
+            });
+            returns(ui, &log, &mut self.sidebar.return_log);
+            self.sidebar.note(&log);
+            if in_log {
+                self.sidebar.area.entry = Some(log);
+            } else if log.clicked() && !blocked {
+                self.sidebar.log.opened();
+                self.sidebar.page = Page::Log;
+            }
             segal_cpui::separator(ui, theme);
             let hotkeys = page(ui, IconName::Keyboard, PageId::Hotkeys.label(), false);
             returns(ui, &hotkeys, &mut self.sidebar.return_hotkeys);
@@ -777,11 +745,18 @@ impl NodeGraphViewState {
             && !self.sidebar.offline && cx.projects.problems.is_empty();
         let hint = if empty { words::EMPTY } else { ng::stage2::NEW_WORKFLOW }.to_string();
         let name = ng::stage2::NEW_WORKFLOW.to_string();
+        let hidden = !self.sidebar.compact && !self.sidebar.heading.show_add;
         let add = ui.column().children(|ui| if self.sidebar.compact {
             let say = Words { name: &name, description: &hint, hint: &hint };
             icon_button(ui, cx.theme, column, IconName::Plus, say, false, !cx.projects.busy && !blocked)
         } else {
-            ui.with_theme(tool_buttons(ui, cx.theme, column), |ui| {
+            // Opacity on the container would remove the button from keyboard traversal.
+            let mut colors = tool_buttons(ui, cx.theme, column);
+            if hidden {
+                colors.foreground = colors.foreground.alpha(0.);
+                colors.muted_foreground = colors.muted_foreground.alpha(0.);
+            }
+            ui.with_theme(colors, |ui| {
                 ui.button("")
                     .icon(IconName::Plus)
                     .icon_only()

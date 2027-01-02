@@ -163,9 +163,8 @@ fn two_presses_at_one_place_never_put_the_card_away() {
 #[test]
 fn whole_rows_stay_above_the_card_at_double_scale() {
     let _lang = astarot_i18n::testing::use_language("ja");
-    // At 200% the graph button, separator and gaps take about another 52 px.
-    // Keep the original 720 px case and check the next complete row as well.
-    for (height, folded, expanded) in [(720., 3, 2), (764., 3, 2), (816., 4, 3)] {
+    // A full extra row takes 88 px at 200%. At 764 px the folded card already fits four.
+    for (height, folded, expanded) in [(720., 3, 2), (764., 4, 3), (816., 4, 3)] {
         let run = TestRealtime::isolated(false, |_| {});
         let (mut app, mut ctx, mut target) = stage(&run, 6, 200, height);
         for (open, expected) in [(false, folded), (true, expanded)] {

@@ -1469,7 +1469,7 @@ fn measure_50_node_80_edge_pan_zoom_wiring_animation_and_audio_jitter() {
 }
 
 #[test]
-fn preset_only_user_can_use_common_settings_and_emergency_stop_stays_visible() {
+fn preset_only_user_can_use_common_settings_and_stop_on_the_graph() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let mut app = run.build_app();
@@ -1493,12 +1493,12 @@ fn preset_only_user_can_use_common_settings_and_emergency_stop_stays_visible() {
     click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCES.to_string());
     save_offscreen_png(&target, "resources.png");
     let resources = ctx.accessibility();
-    assert!(resources.nodes.iter().any(|(_, n)| n.label() == Some(&voice_ui::MUTE_ROW.to_string())));
+    assert!(!resources.nodes.iter().any(|(_, n)| n.label() == Some(&voice_ui::MUTE_ROW.to_string())));
     assert!(!resources.nodes.iter().any(|(_, n)| n.label() == Some(&VoiceState::default().stop_name())));
     dismiss_sidebar_dialog(&mut ctx, &mut target, &mut app);
     click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::SETTINGS.to_string());
     assert!(!app.is_graph_workspace(), "Common settings button switches away from graph");
-    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&flow_text::STOP_ALL.to_string())));
+    assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&flow_text::STOP_ALL.to_string())));
     save_offscreen_png(&target, "settings.png");
 
     dismiss_sidebar_dialog(&mut ctx, &mut target, &mut app);
@@ -2355,7 +2355,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         }
         assert!(pages.iter().all(|page| page.width() >= 32. && page.height() >= 32.), "{shot}: {pages:?}");
         assert!(pages[3].y1 <= f64::from(h) - 40., "{shot} {pages:?}");
-        let pages_top = pages[1].y0;
+        let pages_top = pages[0].y0;
         if matches!(shot, "sidebar-scale200" | "four-scale200") {
             assert_eq!(host.view.current_plan_id(), 0);
             let visible = tree
@@ -2369,7 +2369,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                 })
                 .count();
             // The default workflow matches this filter too.
-            assert_eq!(visible, 3, "{shot}");
+            assert_eq!(visible, 4, "{shot}");
             let first = button("1 / 101  ");
             let second = button("2 / 101  ");
             assert_eq!(second.y0 - first.y0, 88.);
@@ -3454,6 +3454,57 @@ fn every_way_to_stop_all_asks_before_it_ends_a_file_recording() {
 }
 
 #[test]
+fn sidebar_dialogs_yield_focus_to_stop_and_quit_confirmation() {
+    use astarot_platform::AppCommand;
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 800., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 5);
+    for key in [ng::sidebar::SETTINGS, ng::sidebar::RESOURCES, PageId::Hotkeys.label()] {
+        for (command, label) in [
+            (AppCommand::StopAll, flow_text::CONFIRM_STOP_ALL),
+            (AppCommand::Quit, astarot_i18n::keys::cpui::safeguard::CONFIRM_QUIT),
+        ] {
+            click_access_node(&mut ctx, &mut target, &mut app, &key.to_string());
+            step_frames(&mut ctx, &mut target, &mut app, 5);
+            assert!(sidebar_dialog_open(&ctx, key));
+            app.apply_command(command);
+            step_frames(&mut ctx, &mut target, &mut app, 5);
+            assert!(!sidebar_dialog_open(&ctx, key));
+            assert_eq!(focused_label(&ctx), label.to_string(), "{key}");
+            ctx.input.push_key(Key::Escape);
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+            assert_ne!(focused_label(&ctx), label.to_string());
+        }
+    }
+    run.shutdown();
+}
+
+#[test]
+fn voice_indicators_fit_the_narrow_page_at_double_scale() {
+    let _lang = astarot_i18n::testing::use_language("en");
+    let run = TestRealtime::start();
+    run.realtime.config().set("UI_SCALING", json!(200)).unwrap();
+    let mut app = run.build_app();
+    app.open_common_settings();
+    app.settings_frame_mut().open_page(PageId::Transcription);
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    let mut target = offscreen_with_jp_fonts(400., 1800., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 8);
+    let tree = ctx.accessibility();
+    for name in ["State: ", "Utterances: ", "Captions: ", "Chatbox: ", "TTS: "] {
+        let bounds = tree.nodes.iter().find_map(|(_, n)| {
+            (n.role() == Role::Image && n.label()?.starts_with(name)).then(|| n.bounds()).flatten()
+        }).unwrap_or_else(|| panic!("missing {name}"));
+        assert!(bounds.x0 >= 0. && bounds.x1 <= 400. && bounds.width() > 0. && bounds.height() > 0., "{name} {bounds:?}");
+    }
+    run.shutdown();
+}
+
+#[test]
 fn one_window_at_a_time_asks_before_stop_all() {
     use astarot_platform::{AppCommand, HotkeyId};
     use astarot_ui::settings::CommandEffect;
@@ -4217,10 +4268,10 @@ fn the_graph_the_resources_and_the_settings_share_one_sidebar() {
             step_frames(&mut ctx, &mut target, &mut app, 6);
             assert!(sidebar_dialog_open(&ctx, key), "{width}: {shot}");
             let tree = ctx.accessibility();
-            for name in [ng::sidebar::CLOSE_DIALOG, flow_text::STOP_ALL] {
+            for (name, expected) in [(ng::sidebar::CLOSE_DIALOG, 1), (flow_text::STOP_ALL, 0), (voice_ui::MUTE_ROW, 0)] {
                 let label = name.to_string();
-                assert_eq!(tree.nodes.iter().filter(|(_, n)| n.role() == Role::Button && n.label() == Some(&label)).count(),
-                    1, "{width}: {shot}: {label}");
+                assert_eq!(tree.nodes.iter().filter(|(_, n)| n.label() == Some(&label)).count(),
+                    expected, "{width}: {shot}: {label}");
             }
             if key == PageId::Hotkeys.label() {
                 use astarot_i18n::keys::config_page::hotkeys as labels;
@@ -5599,7 +5650,7 @@ fn whole_workflow_rows(rows: &[cpui::accesskit::Rect], bottom: f64) -> usize {
 fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
     let _lang = astarot_i18n::testing::use_language("ja");
     // Count whole rows, including the default. The 320 px window uses the automatic rail.
-    for (height, scale, expected) in [(720., 100, 6), (720., 200, 3), (480., 100, 2), (320., 100, 0)] {
+    for (height, scale, expected) in [(720., 100, 7), (720., 200, 4), (480., 100, 3), (320., 100, 0)] {
         let run = TestRealtime::start();
         let core = run.realtime.backend().core();
         core.config().set("UI_SCALING", json!(scale)).unwrap();
@@ -5638,7 +5689,7 @@ fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
                 n.label()?.contains(" / 17  ").then(|| n.bounds()).flatten()
             }).collect::<Vec<_>>();
             eprintln!("pages {height} {scale} {state} {pages:?} rows {rows:?}");
-            let visible = whole_workflow_rows(&rows, button(PageId::Hotkeys.label()).y0 - 4.);
+            let visible = whole_workflow_rows(&rows, pages[0].y0 - 4.);
             assert_eq!(visible, if state.ends_with("rail") { 0 } else { expected });
             assert_eq!(pages[2].x1, 1268.);
             if height == 320. { break; }

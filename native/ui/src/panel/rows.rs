@@ -251,7 +251,7 @@ mod tests {
             ui.column().fill().p(12.0).children(|ui| {
                 let words = RowWords { hint: self.hint, ..RowWords::new("Workflow row") };
                 let (switch, by_row) = switch_row(ui, &self.theme, words, &mut self.on, Said { name: "Workflow row", detail: None }, self.disabled, |ui| {
-                    let button = icon_button(ui, IconName::ExternalLink, "Open in graph", None);
+                    let button = icon_button(ui, IconName::Diagram, "Open in graph", None);
                     if button.clicked() {
                         self.before_clicks += 1;
                         return true;

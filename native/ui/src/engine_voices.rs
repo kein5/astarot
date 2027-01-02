@@ -296,7 +296,7 @@ pub fn show_terms(
                             label = whole;
                         }
                     }
-                    let button = ui.button(&label).small().outline();
+                    let button = ui.button(&label).small().outline().icon_end(cpui::IconName::ExternalLink);
                     let button = match &copy {
                         Some(whole) => button.aria_label(whole).tooltip(whole).response(),
                         None => button.response(),
@@ -350,7 +350,7 @@ pub fn show_terms(
 /// The width of CPUI's small button without an icon: the words, a padding and a line on each side.
 fn small_button_width(ui: &Ui<'_>, words: &str) -> f32 {
     let theme = ui.theme();
-    ui.font_system().measure(Font::ui(theme.font_size_sm).weight(FontWeight::MEDIUM), words).ceil() + 2.0 * (1.25 * theme.spacing + 1.0)
+    ui.font_system().measure(Font::ui(theme.font_size_sm).weight(FontWeight::MEDIUM), words).ceil() + theme.control_height_sm + 2.0 * (1.25 * theme.spacing + 1.0)
 }
 
 /// Extracts `YYYY-MM-DD` from an Internet Archive Wayback Machine URL (for example WhiteCUL's terms copy).

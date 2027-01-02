@@ -470,7 +470,7 @@ impl VirtualMic {
                             }
                             ui.flow().w_fill().gap(theme.spacing.small).justify_end().children(|ui| {
                                 close = ui.button(tr!(text::CLOSE)).outline().clicked();
-                                let page = ui.button(tr!(text::install::OPEN_PAGE)).icon(IconName::ExternalLink).primary().response();
+                                let page = ui.button(tr!(text::install::OPEN_PAGE)).icon_end(IconName::ExternalLink).primary().response();
                                 focus_when_shown(ui, &page);
                                 open_page = page.clicked();
                             });

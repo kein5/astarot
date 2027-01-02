@@ -1426,14 +1426,14 @@ impl TtsPage {
             <col class="gap-xs">
                 {
                     let site = tr!(voice_ui::engine::SITE, engine = engine.name).to_string();
-                    let button = ui.button(&site).small().outline().response();
+                    let button = ui.button(&site).icon_end(cpui::IconName::ExternalLink).small().outline().response();
                     page.tab_stop(&button);
                     if button.clicked() {
                         open = Some(engine.site);
                     }
                     for link in engine.terms {
                         let words = link.label.to_string();
-                        let button = ui.button(&words).small().outline().aria_label(&[engine.name, words.as_str()].join(": ")).response();
+                        let button = ui.button(&words).icon_end(cpui::IconName::ExternalLink).small().outline().aria_label(&[engine.name, words.as_str()].join(": ")).response();
                         page.tab_stop(&button);
                         if button.clicked() {
                             open = Some(link.url);

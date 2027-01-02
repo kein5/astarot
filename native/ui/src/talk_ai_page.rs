@@ -594,12 +594,12 @@ impl TalkAiPage {
                 route.push((title, outputs.join("\n")));
             }
             segal_cpui::view!(ui, theme, {
-                <row class="w-full items-center gap-xs">
+                <col class="w-full gap-xs">
                     {
                         for (index, (title, value)) in route.into_iter().enumerate() {
                             if index > 0 {
                                 segal_cpui::view!(ui, theme, {
-                                    <text>{"→"}</text>
+                                    <text>{"↓"}</text>
                                 });
                             }
                             segal_cpui::view!(ui, theme, {
@@ -610,7 +610,7 @@ impl TalkAiPage {
                             });
                         }
                     }
-                </row>
+                </col>
             });
             if review.provider == "chatgpt_plan" {
                 segal_cpui::view!(ui, theme, {
@@ -1591,7 +1591,7 @@ impl TalkAiPage {
                             }
                         </row>
                     });
-                    let usage_btn = ui.button(cp::USAGE_LINK.to_string()).small().outline().response();
+                    let usage_btn = ui.button(cp::USAGE_LINK.to_string()).icon_end(cpui::IconName::ExternalLink).small().outline().response();
                     page.tab_stop(&usage_btn);
                     let do_open_usage = usage_btn.clicked();
                     said_under(ui, theme, None, self.writes.refusal(CHATGPT_PLAN_ACCOUNT));

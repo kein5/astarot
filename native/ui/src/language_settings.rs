@@ -127,7 +127,7 @@ pub struct EngineChoice {
     pub id: String,
     /// Its name as the user sees it.
     pub name: String,
-    /// Whether it can be chosen now. One that cannot does not work with these languages or
+    /// Whether it can run now. One that cannot does not work with these languages or
     /// the current settings (no key, not connected, no model).
     pub available: bool,
 }
@@ -136,6 +136,19 @@ impl LanguageView {
     /// Whether some translators cannot be chosen for these languages or settings.
     pub fn some_engines_unavailable(&self) -> bool {
         self.engines.iter().any(|choice| !choice.available)
+    }
+
+    /// When nothing can run yet, let the user save a language-compatible engine for setup.
+    pub fn can_choose(&self, choice: &EngineChoice) -> bool {
+        if self.engines.iter().any(|e| e.available) { return choice.available; }
+        if choice.id == LOCAL_ENGINE { return true; }
+        let Some(table) = astarot_core::languages::translation().get(&choice.id) else { return false };
+        let Some(source) = table["source"].as_object() else { return false };
+        let own = self.yours.split('\u{1f}').next().unwrap_or_default();
+        source.contains_key(own) && self.targets.iter().filter(|(_, used)| *used).all(|(key, _)| {
+            let target = key.split('\u{1f}').next().unwrap_or_default();
+            target != own && source.contains_key(target)
+        })
     }
 
     /// The name of the translator in use.
@@ -577,6 +590,18 @@ mod tests {
         let view = settings().view().expect("loaded");
         let french = view.languages.iter().find(|option| option.also == ["French (France)"]).expect("its English name");
         assert_eq!(french.label, "フランス語（フランス）");
+    }
+
+    #[test]
+    fn setup_allows_a_compatible_engine_without_claiming_it_is_ready() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let mut settings = settings();
+        settings.selectable_engines = Some(Vec::new());
+        let mut view = settings.view().unwrap();
+        let deepl = view.engines.iter().find(|choice| choice.id == "DeepL_API").unwrap().clone();
+        assert!(!deepl.available && view.can_choose(&deepl));
+        view.targets[0].0.clone_from(&view.yours);
+        assert!(!view.can_choose(&deepl));
     }
 
     #[test]

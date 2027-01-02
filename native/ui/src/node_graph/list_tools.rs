@@ -388,8 +388,8 @@ mod tests {
         let mut shown = open_sidebar((1280., 720.), 100);
         shown.click(words::FIND);
         write(&mut shown, "plan");
-        // The graph and log precede the list heading in the tab order.
-        for _ in 0..6 {
+        // Search leads straight to the list heading.
+        for _ in 0..4 {
             press(&mut shown, Key::Tab);
         }
         assert!(focused(&shown).is_some_and(|name| name.contains("Plan A")), "{:?}", focused(&shown));

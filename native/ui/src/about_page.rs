@@ -93,8 +93,7 @@ impl AboutPage {
                                 UPSTREAM_DOCUMENTS_URL | UPSTREAM_DOCUMENTS_URL_JA => text::UPSTREAM_GUIDE.to_string(),
                                 _ => name.clone(),
                             };
-                            let button = ui.button(short).aria_label(name).small();
-                            let button = if matches!(*url, ISSUES_URL | LICENSES_URL) { button.outline() } else { button.ghost() }.response();
+                            let button = ui.button(short).aria_label(name).small().outline().icon_end(cpui::IconName::ExternalLink).response();
                             page.tab_stop(&button);
                             if button.clicked() {
                                 opened = Some(url);

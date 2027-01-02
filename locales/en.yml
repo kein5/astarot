@@ -4198,7 +4198,11 @@ cpui:
         # The group that starts and stops speech recognition and switches its outputs.
         voice_route:
             title: "Realtime voice"
-            summary: "State: {{state}} | Utterances: {{utterances}} | Captions: {{captions}} | Chatbox: {{chatbox}} | TTS: {{tts}}"
+            indicator_state: "State: {{state}}"
+            indicator_utterances: "Utterances: {{utterances}}"
+            indicator_captions: "Captions: {{captions}}"
+            indicator_chatbox: "Chatbox: {{chatbox}}"
+            indicator_tts: "TTS: {{tts}}"
             # The {{captions}} of summary. When the overlay is off it says main_page.state_text_disabled.
             caption_unsupported: "Not supported"
             caption_open: "Showing"
@@ -4228,6 +4232,7 @@ cpui:
             # The languages of the default workflow, which new ones start with. A saved workflow has its own.
             languages_title: "Languages of the default workflow"
             languages_description: "New workflows start with these languages too."
+            translator_setup: "No translator is ready. Choose one and set up its model, API key or server below."
             translator_unavailable: "A greyed translator cannot be used with these languages or settings. API keys and servers are further down on this page."
             instructions_description: "Instructions added when an LLM translates"
             instructions_placeholder: "Example: Translate into polite, natural spoken Japanese"
