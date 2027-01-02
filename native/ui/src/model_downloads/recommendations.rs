@@ -1,6 +1,5 @@
 //! Advice only. The catalog stays in its original order for path matching and tie breaks.
-use super::{CatalogModel as Model, Config, Hardware, ModelDownloads, keys, model_hardware};
-use crate::{first_run::focus_of, settings_frame::usage::picked_purposes};
+use super::{CatalogModel as Model, Config, Hardware, ModelDownloads, model_hardware};
 use astarot_i18n::{keys::recommended, tr};
 
 #[derive(Clone, Copy)]
@@ -155,10 +154,9 @@ impl Model {
 impl ModelDownloads {
     pub(crate) fn recommendations(&self, config: Option<&Config>) -> Picks<'_> {
         let language = astarot_i18n::language().split(['-', '_']).next().unwrap_or_default();
-        let purposes = config.and_then(|c| picked_purposes(&c.read(keys::USAGE_PRESETS)));
-        let focus = focus_of(purposes.as_deref());
-        // Translation shows both recognition switches. With neither visible, assume both.
-        let both = focus.translation || !focus.recognition();
+        // Settings no longer filters by usage preset: always assume both recognition switches
+        // can be used when ranking model recommendations.
+        let both = true;
         let settings = config.map(|c| c.get("SPEECH_SERVER_SETTINGS")).unwrap_or_default();
         let device = |target: &str| {
             settings["profiles"][target]["device"]

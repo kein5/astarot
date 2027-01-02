@@ -84,7 +84,7 @@ use std::time::Duration;
 
 use astarot_core::config::Config;
 use astarot_core::ui_snapshot::Changed;
-use astarot_i18n::keys::config_page::{self as menu_text, common as common_text, search as search_text, usage_presets};
+use astarot_i18n::keys::config_page::{self as menu_text, common as common_text, search as search_text};
 use astarot_i18n::keys::cpui::settings::frame as frame_text;
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
@@ -229,16 +229,10 @@ pub struct SettingsFrame {
     results_rect: Rect,
     results_pointer: Option<(f32, f32)>,
     results_hovered: Option<&'static str>,
-    usage_open: bool,
-    /// The lists of the uses were just opened: they come into view.
-    show_usage_lists: bool,
     /// Whether the button of a narrow frame has the menu open.
     menu_open: bool,
     /// The menu was closed from the keyboard's place in it: the button takes the keyboard.
     focus_menu_button: bool,
-    /// Set when the frame successfully writes a usage setting (`USAGE_ENVIRONMENT` or
-    /// `USAGE_PRESETS`), so the host can refresh cached views such as developer tools.
-    usage_written: bool,
     more_pages: bool,
     /// Set when the user clicks the permanent "First-run setup" action at the foot of the menu.
     open_first_run: bool,
@@ -387,9 +381,9 @@ impl SettingsFrame {
         }
     }
 
-    /// Returns whether the frame wrote a usage setting since the last call, clearing the flag.
+    /// Returns whether the frame wrote a setting since the last call, clearing the flag.
     pub fn take_config_written(&mut self) -> bool {
-        std::mem::take(&mut self.usage_written)
+        false
     }
 
     /// Returns whether the user requested First-run setup from the menu or search since the
@@ -471,6 +465,10 @@ impl SettingsFrame {
         let theme = cx.theme;
         self.set_absent_sections(cx.absent_sections);
         let mut usage = Usage::read(cx.config);
+        // Settings always shows all available pages regardless of saved USAGE_PRESETS, while
+        // keeping the saved USAGE_ENVIRONMENT so First-run Step 1's VR/Desktop choice still
+        // orders Captions page sections appropriately.
+        usage.purposes = Some(vec![Purpose::All]);
         if !usage.has_page(PageId::TalkAi) {
             self.absent_sections.push(sections::HOTKEYS_TALK);
         }
@@ -942,10 +940,6 @@ impl SettingsFrame {
         block(ui, style, Role::Navigation, &name, |ui| {
             let mut groups = |ui: &mut Ui<'_>, menu: &[(PageGroup, &[PageId])]| {
                 for (group, pages) in menu {
-                    if *group == FIRST_NODE_GROUP {
-                        // It chooses among the pages under it, not the ones above.
-                        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| self.usage_selector(ui, cx, usage, &mut stops));
-                    }
                     let in_group: Vec<PageId> = pages.iter().copied().filter(|page| shown.contains(page)).collect();
                     // A group left without a page is left out: no heading stands over nothing.
                     if in_group.is_empty() {
@@ -1050,126 +1044,6 @@ impl SettingsFrame {
             ui.request_repaint();
         }
         response.focused()
-    }
-
-    /// The row that names the uses picked and, under it while open, the two lists: where the
-    /// app is used and what for. Its controls that take the keyboard are added to `stops`.
-    fn usage_selector(
-        &mut self,
-        ui: &mut Ui<'_>,
-        cx: &FrameContext<'_>,
-        usage: &Usage,
-        stops: &mut Vec<Response>,
-    ) {
-        let theme = cx.theme;
-        let summary = match usage.picked() {
-            Some(picked) => {
-                let separator = tr!(usage_presets::LIST_SEPARATOR).to_string();
-                let names: Vec<String> = picked.iter().map(|purpose| purpose.label().to_string()).collect();
-                tr!(usage_presets::SUMMARY, environment = usage.environment.label().to_string(), names = names.join(&separator))
-                    .to_string()
-            }
-            None => tr!(astarot_i18n::keys::common::LOADING).to_string(),
-        };
-        let name = tr!(astarot_i18n::keys::cpui::USAGE_BUTTON, names = &summary).to_string();
-        let title = tr!(usage_presets::TITLE).to_string();
-        let open = self.usage_open && usage.purposes.is_some();
-        let help = tr!(astarot_i18n::keys::cpui::USAGE_HELP).to_string();
-        let mut pressed = false;
-        let row = MenuRow { icon: IconName::Filter.into(), name: &title, full: &name, value: Some(&summary), attention: false, action: Some(&help) };
-        let response = menu_row(ui, theme, &mut pressed, true, row);
-        stops.push(response);
-        if pressed && usage.purposes.is_some() {
-            self.usage_open = !self.usage_open;
-            self.show_usage_lists = self.usage_open;
-            ui.request_repaint();
-        }
-        if open {
-            let (_, lists) = ui.column().w_fill().px(ROW_PADDING).gap(theme.spacing.xsmall).children_with_response(|ui| {
-                self.usage_lists(ui, cx, usage, stops);
-            });
-            if std::mem::take(&mut self.show_usage_lists) {
-                ui.scroll_into_view(&lists);
-            }
-        }
-    }
-
-    /// The two lists of the uses: where the app is used and what for.
-    fn usage_lists(&mut self, ui: &mut Ui<'_>, cx: &FrameContext<'_>, usage: &Usage, stops: &mut Vec<Response>) {
-        let theme = cx.theme;
-        let Some(picked) = usage.picked() else {
-            return;
-        };
-
-        // Where the app is used: one of three, above what it is used for.
-        let mut environment = usage.environment;
-        let title = tr!(usage_presets::ENVIRONMENT_TITLE).to_string();
-        block(ui, segal_cpui::style!(theme, "w-full gap-xs"), Role::RadioGroup, &title, |ui| {
-            list_title(ui, theme, &title);
-            for choice in Environment::ALL {
-                let words = choice.label().to_string();
-                // The words stand beside the button, where they wrap inside the menu.
-                let (response, row) = ui.row().w_fill().gap(theme.spacing.small).items_start().children_with_response(|ui| {
-                    let button = ui.radio(&mut environment, choice, "").aria_label(&words);
-                    let response = button.tooltip(choice.description()).response();
-                    stops.push(response);
-                    segal_cpui::view!(ui, theme, {
-                        <text class="w-full">{&words}</text>
-                    });
-                    response
-                });
-                if row.clicked() && !response.clicked() {
-                    environment = choice;
-                    ui.focus(&response);
-                    ui.request_repaint();
-                }
-            }
-        });
-        if environment != usage.environment {
-            if usage::save_environment(cx.config, usage.environment, environment) {
-                self.usage_written = true;
-            }
-            ui.request_repaint();
-        }
-
-        let mut toggled: Option<Purpose> = None;
-        let title = tr!(usage_presets::PURPOSE_TITLE).to_string();
-        block(ui, segal_cpui::style!(theme, "w-full gap-xs"), Role::Group, &title, |ui| {
-            list_title(ui, theme, &title);
-            for purpose in Purpose::ALL {
-                let mut checked = picked.contains(&purpose);
-                // The last use picked stays: something is always picked.
-                let last = checked && picked.len() == 1;
-                let words = purpose.label().to_string();
-                let (response, row) = ui.row().w_fill().gap(theme.spacing.small).items_start().children_with_response(|ui| {
-                    let response = ui
-                        .checkbox(&mut checked, "")
-                        .aria_label(&words)
-                        .tooltip(purpose.description())
-                        .disabled(last)
-                        .response();
-                    stops.push(response);
-                    if response.changed() {
-                        toggled = Some(purpose);
-                    }
-                    let color = if last { theme.palette.description_text } else { theme.palette.text };
-                    ui.text(&words).w_fill().text_color(color);
-                    response
-                });
-                if !last && row.clicked() && !response.clicked() {
-                    toggled = Some(purpose);
-                    ui.focus(&response);
-                    ui.request_repaint();
-                }
-            }
-        });
-        if let Some(purpose) = toggled {
-            let next = usage::toggle_purpose(Some(picked), purpose);
-            if usage::save_purposes(cx.config, picked, &next) {
-                self.usage_written = true;
-            }
-            ui.request_repaint();
-        }
     }
 
     /// Finish Tab navigation and scroll anchoring after the host has drawn its shared scroll area.
@@ -1752,14 +1626,6 @@ fn menu_heading(ui: &mut Ui<'_>, theme: &SegalTheme, name: &str) {
             .text_color(theme.palette.description_text)
             .truncate();
     });
-}
-
-/// The quiet title over one of the lists of the uses.
-fn list_title(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str) {
-    ui.text(title)
-        .text_size(theme.typography.description)
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme.palette.secondary_text);
 }
 
 // Setup is a dialog available on every page. It has no setting to scroll to.

@@ -1140,10 +1140,10 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
         let s = realtime.snapshot();
         !s.mic_active && s.phase == RealtimePhase::Stopped && !s.caption_overlay_open
     });
-    // Once stopped, the menu returns to the usage filter while another page is open.
+    // Once stopped, speech recognition stays visible in the menu because Settings no longer filters pages by USAGE_PRESETS.
     let _ = ctx.frame(&mut target, &mut app);
     let _ = ctx.frame(&mut target, &mut app);
-    assert!(!menu_has_transcription(&mut ctx, &mut target, &mut app), "speech recognition follows the usage filter once stopped");
+    assert!(menu_has_transcription(&mut ctx, &mut target, &mut app), "speech recognition stays in the menu regardless of saved USAGE_PRESETS");
     app.settings_frame_mut().open_page(astarot_ui::settings_frame::PageId::Transcription);
     // Nothing runs any more: there is nothing to stop, as on the Tauri app's stop button.
     let _ = ctx.frame(&mut target, &mut app);

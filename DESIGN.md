@@ -298,9 +298,7 @@ The menu groups its pages under four quiet headings (#554). The pages about the 
 
 Talk AI and Saved phrases are in the menu while their experimental feature is on.
 
-"Used for" stands between the pages about the whole app and the pages of the features, and shows where the app is used and for what. The place is one of three: VR, desktop or both. Any number of purposes can be picked, and the last one cannot be unpicked. The menu shows the pages those uses need. The choice turns no feature on or off.
-
-Pages the uses leave out wait behind "More pages (n)" at the menu's foot. Showing them is not saved and changes no setting. The search finds a setting on a page the menu leaves out, opens the folds around it and moves the focus to it.
+All settings pages appear directly under these four groups; the sidebar has no separate "Used for" filter (decided on 2027-01-02). First-run setup Step 1 keeps the environment and purpose choices for onboarding, and users can reopen First-run setup to change them. Workflow template selection belongs solely to the node graph and is not brought into Settings.
 
 ### Control panel, tray and Quick Chat
 
@@ -789,11 +787,7 @@ GPUの計測値と上限はリソースのページに置きます。字幕の�
 
 おしゃべりAIと定型文は、その実験的機能がオンのあいだだけメニューに出ます。
 
-「用途」はアプリ全体のページと機能のページのあいだに置き、使う場所と何に使うかを示します。使う場所は「VR」「デスクトップ」「VRとデスクトップ」のどれか1つです。何に使うかはいくつでも選べ、最後の1つは外せません。
-
-メニューにはその用途に要るページを出します。用途を選んでも機能のオンとオフは変わりません。
-
-用途に入らないページはメニューの下の「ほかのページ（n）」に入れます。これを開いたことは保存せず、設定も変わりません。検索はメニューに出ていないページの設定も見つけ、まわりの折りたたみを開いてその設定へフォーカスを移します。
+設定のページはすべてこの4つの群に直接並べ、サイドバーに「用途」の絞り込みは置きません（2027-01-02の決定）。初回設定のStep 1では引き続き環境と用途の選択を残し、あとから変えたいときは初期設定を開き直して変更します。テンプレート選択はノードグラフのワークフロー専用の機能であり、設定画面には持ち込みません。
 
 ### コントロールパネル、トレイ、Quick Chat
 
