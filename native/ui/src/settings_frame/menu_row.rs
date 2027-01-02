@@ -9,10 +9,10 @@ use segal_cpui::{SegalTheme, SegalTypography, middle_ellipsis, sentence_prefix};
 const ROW: f32 = 36.0;
 const SHORT_ROW: f32 = 40.0;
 const ICON: f32 = 17.0;
-/// Align the icon with the group heading. Leave more room for the value on the right.
+/// Align the icon with the group heading and keep matching padding on the value side.
 pub(super) const ROW_PADDING: f32 = 8.0;
 const ICON_GAP: f32 = 6.0;
-const VALUE_PADDING: f32 = 6.0;
+const VALUE_PADDING: f32 = ROW_PADDING;
 /// The mark that something on a page waits for the user, and the room before it.
 const DOT: f32 = 7.0;
 const DOT_GAP: f32 = 6.0;
