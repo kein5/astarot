@@ -282,6 +282,9 @@ mod tests {
             let body = host.0.focused_text.as_ref().unwrap().body.clone();
             assert_eq!(body.trim(), "今日🐈");
             assert!(rx.try_recv().is_err());
+            // dialog_footer places Cancel before Send; two Tabs move from the draft field to Send.
+            ctx.input.push_key(Key::Tab);
+            let _ = ctx.frame(screen, host);
             ctx.input.push_key(Key::Tab);
             let _ = ctx.frame(screen, host);
             ctx.input.push_key(Key::Enter);
@@ -309,6 +312,9 @@ mod tests {
                 }
                 assert_eq!(host.0.focused_text.as_ref().unwrap().body, message);
                 assert!(rx.try_recv().is_err());
+                // dialog_footer places Cancel before Send; two Tabs move from the draft field to Send.
+                ctx.input.push_key(Key::Tab);
+                let _ = ctx.frame(screen, host);
                 ctx.input.push_key(Key::Tab);
                 let _ = ctx.frame(screen, host);
                 ctx.input.push_key(Key::Enter);
