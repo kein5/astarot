@@ -766,7 +766,9 @@ impl TranslationPage {
                                             }
                                             let btn_words = common_text::connection_check::BUTTON_LABEL.to_string();
                                             let said = [check_label.as_str(), btn_words.as_str()].join(": ");
-                                            let button = ui.button(&btn_words).small().outline().disabled(check_off).aria_label(&said).response();
+                                            let button = ui.row().w_fill().justify_end().children(|ui| {
+                                                ui.button(&btn_words).small().outline().disabled(check_off).aria_label(&said).response()
+                                            });
                                             land(ui, page, rows::COMPATIBLE_CONNECTION, &button, check_off);
                                             check_clicked = button.clicked() && !check_off;
                                             focused = button.focused();
@@ -1002,7 +1004,9 @@ impl TranslationPage {
                         let words = common_text::connection_check::BUTTON_LABEL.to_string();
                         let said = [label.as_str(), words.as_str()].join(": ");
                         let off = !ready || checking || model_pending || self.writes.is_pending(url_row);
-                        let button = ui.button(&words).small().outline().disabled(off).aria_label(&said).response();
+                        let button = ui.row().w_fill().justify_end().children(|ui| {
+                            ui.button(&words).small().outline().disabled(off).aria_label(&said).response()
+                        });
                         land(ui, page, connection_row, &button, off);
                         check = button.clicked() && !off;
                         focused = button.focused();
@@ -1084,7 +1088,7 @@ impl TranslationPage {
                                 };
                                 segal_cpui::view!(ui, theme, {
                                     <status_readout tone={tone} message={&state_text.to_string()} />
-                                    <row class="gap-sm">
+                                    <row class="w-full justify-end gap-sm flex-wrap">
                                         {
                                             let sign_in_off = !ready || account_busy || !saved_consent;
                                             let sign_in_btn = ui.button(tr!(text::chatgpt_plan::SIGN_IN)).small().outline().disabled(sign_in_off).response();
@@ -1098,10 +1102,14 @@ impl TranslationPage {
                                             focused |= sign_out_btn.focused();
                                         }
                                     </row>
+                                    <row class="w-full justify-end">
+                                        {
+                                            let usage_btn = ui.button(tr!(text::chatgpt_plan::USAGE_LINK)).icon_end(cpui::IconName::ExternalLink).small().outline().response();
+                                            do_open_usage = usage_btn.clicked();
+                                            focused |= usage_btn.focused();
+                                        }
+                                    </row>
                                 });
-                                let usage_btn = ui.button(tr!(text::chatgpt_plan::USAGE_LINK)).icon_end(cpui::IconName::ExternalLink).small().outline().response();
-                                do_open_usage = usage_btn.clicked();
-                                focused |= usage_btn.focused();
                                 said_under(ui, theme, None, self.writes.refusal(rows::CHATGPT_PLAN_ACCOUNT));
                             }
                         </col>
@@ -1274,7 +1282,9 @@ impl TranslationPage {
                                             });
                                         }
                                         let off = !ready || test_busy || !cfg.consent_confirmed || cfg.effective_executable().is_empty();
-                                        let btn = ui.button(tr!(text::external_cli::TEST_BUTTON)).small().outline().disabled(off).response();
+                                        let btn = ui.row().w_fill().justify_end().children(|ui| {
+                                            ui.button(tr!(text::external_cli::TEST_BUTTON)).small().outline().disabled(off).response()
+                                        });
                                         land(ui, page, rows::EXTERNAL_CLI_TEST, &btn, off);
                                         run_test = btn.clicked() && !off;
                                         focused = btn.focused();

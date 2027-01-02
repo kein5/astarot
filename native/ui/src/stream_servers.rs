@@ -450,7 +450,9 @@ impl StreamServers {
                             if let Some(note) = note {
                                 ui.text(note.to_string()).text_size(small).text_color(theme.palette.description_text);
                             }
-                            let response = ui.button(action.to_string()).small().outline().disabled(url_waits).response();
+                            let response = ui.row().w_fill().justify_end().children(|ui| {
+                                ui.button(action.to_string()).small().outline().disabled(url_waits).response()
+                            });
                             if !url_waits {
                                 page.reveal_target(ui, id, &response);
                             }
@@ -584,7 +586,9 @@ impl StreamServers {
                                 <col class="w-full gap-xs">
                                     {
                                         let disabled = !ready || self.writes.is_pending(rows::TOKEN);
-                                        let response = ui.button(tr!(text::websocket_token::CONFIRM_OK)).small().outline().disabled(disabled).aria_label(&label).aria_description(&description).response();
+                                        let response = ui.row().w_fill().justify_end().children(|ui| {
+                                            ui.button(tr!(text::websocket_token::CONFIRM_OK)).small().outline().disabled(disabled).aria_label(&label).aria_description(&description).response()
+                                        });
                                         land(ui, page, rows::TOKEN, &response, disabled);
                                         ask_token = response.clicked() && !disabled;
                                         focused = response.focused();

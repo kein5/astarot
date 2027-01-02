@@ -950,7 +950,13 @@ impl DevicePage {
                     {
                         let disabled = !ready;
                         let mut shown = auto;
-                        let response = scaled_switch(ui, theme, &mut shown, tr!(text::LABEL_AUTO_SELECT), SwitchOptions { disabled, name: Some(&named(text::LABEL_AUTO_SELECT)), description: description.as_deref(), ..SwitchOptions::default() });
+                        let response = crate::setting_rows::labeled_trailing_switch(
+                            ui,
+                            theme,
+                            &mut shown,
+                            &tr!(text::LABEL_AUTO_SELECT).to_string(),
+                            SwitchOptions { disabled, name: Some(&named(text::LABEL_AUTO_SELECT)), description: description.as_deref(), ..SwitchOptions::default() },
+                        );
                         land(ui, page, source.device_row(), &response, disabled);
                         if focus {
                             ui.focus(&response);

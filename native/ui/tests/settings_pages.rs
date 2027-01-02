@@ -4,6 +4,7 @@
 //! No core runs here, so no row can be changed: the rows show the saved values and take no
 //! press. What a press sends is covered against a running core in `native/app/tests`.
 
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -3098,4 +3099,101 @@ fn speechcpp_voice_uses_dropdown_when_bundled_server_lists_voices() {
     stage.frames(2);
     assert!(stage.find(Role::TextInput, "Multilingual voice name").is_none());
     assert_eq!(stage.node(Role::ComboBox, "Multilingual voice name").value(), Some("ryan · en"));
+}
+
+#[test]
+fn trailing_controls_align_to_the_right_edge() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::on(PageId::Device);
+    let auto_switches: Vec<Rect> = stage
+        .nodes()
+        .into_iter()
+        .map(|(_, node)| node)
+        .filter(|node| node.role() == Role::Switch)
+        .filter_map(|node| node.bounds())
+        .map(|b| Rect::new(b.x0 as f32, b.y0 as f32, (b.x1 - b.x0) as f32, (b.y1 - b.y0) as f32))
+        .collect();
+    assert!(auto_switches.len() >= 2, "expected microphone and speaker auto-select switches");
+    // Turn off speaker auto-select so the same settings group renders a full-width ComboBox +
+    // trailing refresh button row, giving us the exact trailing edge of the control column.
+    stage.app.config.write(keys::AUTO_SPEAKER_SELECT, false).unwrap();
+    stage.frames(3);
+    let nodes: Vec<_> = stage.nodes().into_iter().map(|(_, node)| node).collect();
+    let combo = nodes
+        .iter()
+        .find(|node| node.role() == Role::ComboBox)
+        .and_then(|node| node.bounds())
+        .expect("expected speaker device ComboBox when auto-select is off");
+    let control_column_right = nodes
+        .iter()
+        .filter(|node| node.role() == Role::Button)
+        .filter_map(|node| node.bounds())
+        .filter(|b| (b.y0 - combo.y0).abs() < 20.0 && b.x0 >= combo.x1 - 1.0)
+        .map(|b| b.x1 as f32)
+        .fold(combo.x1 as f32, f32::max);
+    let max_right = auto_switches.iter().map(|r| r.x + r.w).fold(0.0_f32, f32::max);
+    for rect in &auto_switches {
+        let right = rect.x + rect.w;
+        assert!((max_right - right).abs() <= 2.0, "switches should share the trailing edge: {rect:?} vs {max_right}");
+        assert!(
+            (control_column_right - right).abs() <= 4.0,
+            "switch trailing edge {right} should match control column right edge {control_column_right} ({rect:?})"
+        );
+    }
+}
+
+#[test]
+fn clicking_trailing_switch_label_toggles_once() {
+    use cpui::{App, Context, Offscreen};
+    let _language = astarot_i18n::testing::use_language("ja");
+    struct SwitchHost {
+        theme: SegalTheme,
+        on: bool,
+        changes: usize,
+    }
+    impl App for SwitchHost {
+        fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
+            let theme = self.theme;
+            ui.column().fill().p(16.0).bg(theme.palette.canvas).children(|ui| {
+                let mut value = self.on;
+                let resp = astarot_ui::setting_rows::labeled_trailing_switch(
+                    ui,
+                    &theme,
+                    &mut value,
+                    "自動選択",
+                    segal_cpui::SwitchOptions { name: Some("自動選択"), ..Default::default() },
+                );
+                if resp.changed() {
+                    self.on = value;
+                    self.changes += 1;
+                }
+            });
+        }
+    }
+    let theme = SegalTheme::default().with_reduced_motion(true);
+    let mut host = SwitchHost { theme, on: false, changes: 0 };
+    let mut ctx = Context::new(theme.to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = Offscreen::new(500.0, 120.0, 1.0).unwrap();
+    for _ in 0..3 {
+        let _ = ctx.frame(&mut target, &mut host);
+    }
+    let label_bounds = ctx
+        .accessibility()
+        .nodes
+        .into_iter()
+        .find_map(|(_, n)| (n.role() == Role::Label && n.value() == Some("自動選択")).then(|| n.bounds()).flatten())
+        .expect("label bounds");
+    let cx = ((label_bounds.x0 + label_bounds.x1) / 2.0) as f32;
+    let cy = ((label_bounds.y0 + label_bounds.y1) / 2.0) as f32;
+    ctx.input.pointer = Some((cx, cy));
+    let _ = ctx.frame(&mut target, &mut host);
+    (ctx.input.pressed, ctx.input.down) = (true, true);
+    let _ = ctx.frame(&mut target, &mut host);
+    (ctx.input.released, ctx.input.down) = (true, false);
+    let _ = ctx.frame(&mut target, &mut host);
+    ctx.input.pointer = None;
+    let _ = ctx.frame(&mut target, &mut host);
+    assert!(host.on, "clicking the label must toggle the switch on");
+    assert_eq!(host.changes, 1, "clicking the label must toggle exactly once");
 }

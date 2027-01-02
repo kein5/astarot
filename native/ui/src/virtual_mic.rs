@@ -377,7 +377,9 @@ impl VirtualMic {
                     segal_cpui::view!(ui, theme, {
                         <text class="text-description text-muted">{words.to_string()}</text>
                     });
-                    let button = ui.button(tr!(text::entry::OPEN)).small().outline().response();
+                    let button = ui.row().w_fill().justify_end().children(|ui| {
+                        ui.button(tr!(text::entry::OPEN)).small().outline().response()
+                    });
                     focused = button.focused();
                     if button.clicked() {
                         self.open_guide(ui);

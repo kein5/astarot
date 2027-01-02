@@ -1775,7 +1775,9 @@ impl TtsPage {
             segal_cpui::view!(ui, theme, {
                 <col class="w-full gap-xs">
                     {
-                        let button = ui.button(&check_label).small().outline().disabled(disabled).aria_label(&check_label).response();
+                        let button = ui.row().w_fill().justify_end().children(|ui| {
+                            ui.button(&check_label).small().outline().disabled(disabled).aria_label(&check_label).response()
+                        });
                         land(ui, page, check_row, &button, disabled);
                         clicked = button.clicked() && !disabled;
                         focused = button.focused();
