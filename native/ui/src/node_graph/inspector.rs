@@ -121,6 +121,39 @@ impl<'a> InspectorRowLayout<'a> {
             });
     }
 
+    /// Grouped section with an info tooltip mark placed immediately beside the section title.
+    pub fn section_with_hint(
+        &self,
+        ui: &mut Ui<'_>,
+        title: &str,
+        hint: &str,
+        body: impl FnOnce(&mut Ui<'_>),
+    ) {
+        ui.column()
+            .w_fill()
+            .gap(self.theme.spacing.xsmall)
+            .children(|ui| {
+                ui.row().w_fill().items_center().gap(self.theme.spacing.xsmall).children(|ui| {
+                    ui.text(title)
+                        .aria_role(Role::Heading)
+                        .aria_label(title)
+                        .text_size(self.theme.typography.description)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(self.theme.palette.secondary_text);
+                    crate::resources_page::info(ui, self.theme, title, hint);
+                });
+                ui.column()
+                    .w_fill()
+                    .bg(self.theme.palette.surface)
+                    .rounded(self.theme.radii.control)
+                    .border(1.0, self.theme.palette.border)
+                    .px(self.theme.spacing.small)
+                    .py(self.theme.spacing.xsmall)
+                    .gap(0.0)
+                    .children(body);
+            });
+    }
+
     /// 1px hairline divider separating rows inside a section card.
     pub fn divider(&self, ui: &mut Ui<'_>) {
         ui.row()
@@ -933,13 +966,7 @@ fn screen_region_section(
     // 1. Interactive region picker + quick region presets.
     let region_title = ng::settings::REGION_PICKER_SECTION.to_string();
     let region_hint = ng::settings::REGION_PICKER_HINT.to_string();
-    rows.section_with_header(
-        ui,
-        &region_title,
-        |ui| {
-            crate::resources_page::info(ui, theme, &region_title, &region_hint);
-        },
-        |ui| {
+    rows.section_with_hint(ui, &region_title, &region_hint, |ui| {
 
         let active_drag = state
             .region_drag
@@ -1408,13 +1435,7 @@ fn delay_pairing_section(
         let paired_caption = project.graph.nodes.iter().find(|n| n.kind == CAPTION_DELAY_KIND);
         let section_title = ng::settings::DELAY_PAIRING_SECTION.to_string();
         let guide = ng::settings::DELAY_PAIRING_AUDIO_GUIDE.to_string();
-        rows.section_with_header(
-            ui,
-            &section_title,
-            |ui| {
-                crate::resources_page::info(ui, theme, &section_title, &guide);
-            },
-            |ui| {
+        rows.section_with_hint(ui, &section_title, &guide, |ui| {
             if let Some(cap) = paired_caption {
                 let caption_secs = format!("{:.1}", cap.caption_delay_ms() as f64 / 1000.0);
                 let audio_ms = node.map_or(0, GraphNode::audio_delay_ms);
@@ -1452,13 +1473,7 @@ fn delay_pairing_section(
 
     let section_title = ng::settings::DELAY_PAIRING_SECTION.to_string();
     let guide = ng::settings::DELAY_PAIRING_GUIDE.to_string();
-    rows.section_with_header(
-        ui,
-        &section_title,
-        |ui| {
-            crate::resources_page::info(ui, theme, &section_title, &guide);
-        },
-        |ui| {
+    rows.section_with_hint(ui, &section_title, &guide, |ui| {
         let caption_secs = format!("{:.1}", current_caption_ms as f64 / 1000.0);
         if let Some(audio_node) = paired_audio {
             let summary = tr!(
@@ -2236,6 +2251,24 @@ mod tests {
         assert!(texts.iter().any(|t| t == &ng::settings::REGION_PICKER_SECTION.to_string()), "missing picker section: {texts:?}");
         assert!(texts.iter().any(|t| t == &ng::settings::REGION_PERMISSION_SECTION.to_string()), "missing permission section: {texts:?}");
         assert!(texts.iter().any(|t| t == &ng::settings::REGION_PERMISSION_REQUIRED.to_string()), "missing consent prompt: {texts:?}");
+
+        // The section heading info icon must sit immediately beside the section title.
+        let picker_title = ng::settings::REGION_PICKER_SECTION.to_string();
+        let heading_bounds = tree
+            .nodes
+            .iter()
+            .find_map(|(_, n)| (n.role() == Role::Heading && n.label() == Some(picker_title.as_str())).then(|| n.bounds()).flatten())
+            .expect("picker section heading bounds");
+        let info_bounds = tree
+            .nodes
+            .iter()
+            .find_map(|(_, n)| (n.role() == Role::Button && n.label() == Some(picker_title.as_str())).then(|| n.bounds()).flatten())
+            .expect("picker section info bounds");
+        let gap = info_bounds.x0 - heading_bounds.x1;
+        assert!(
+            (-1.0..=24.0).contains(&gap) && (info_bounds.y0 - heading_bounds.y0).abs() <= 20.0,
+            "inspector section info icon must sit beside heading (heading={heading_bounds:?}, info={info_bounds:?}, gap={gap})"
+        );
 
         // Click "下部" (Bottom) preset button -> emits SetScreenRegionBounds(100, 650, 800, 300).
         let bottom_label = ng::settings::REGION_PRESET_BOTTOM.to_string();

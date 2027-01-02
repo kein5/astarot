@@ -1094,25 +1094,33 @@ impl SettingsFrame {
             let row = if width < HEAD_ROW_BASE * scale(theme).max(1.0) { row.flex_wrap().justify_end() } else { row };
             row.children(|ui| {
                 // The page's own name, the bracket included, which assistive technology reads as
-                // the heading.
-                let heading = ui.stack().w_fill().children(|ui| {
-                    let heading = ui
-                        .heading(page.label())
-                        .w_fill()
-                        .text_size(theme.typography.title)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.palette.text)
-                        .response();
-                    on_name = land_on_name(ui, page, on_name);
+                // the heading. Keep any heading info icon adjacent to the title rather than pushed
+                // to the far right edge.
+                let has_hint = matches!(page, PageId::Translation | PageId::Transcription | PageId::TalkAi);
+                let title_row = ui.row().w_fill().items_center().gap(theme.spacing.xsmall + 2.0);
+                let title_row = if has_hint { title_row.flex_wrap() } else { title_row };
+                let heading = title_row.children(|ui| {
+                    let stack = ui.stack();
+                    let stack = if has_hint { stack } else { stack.w_fill() };
+                    let heading = stack.children(|ui| {
+                        let label = ui
+                            .heading(page.label())
+                            .text_size(theme.typography.title)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.palette.text);
+                        let heading = if has_hint { label.response() } else { label.w_fill().response() };
+                        on_name = land_on_name(ui, page, on_name);
+                        heading
+                    });
+                    if has_hint {
+                        let hint = astarot_i18n::keys::cpui::settings::translation::KEY_ENTER.to_string();
+                        crate::resources_page::info(ui, theme, &page.label().to_string(), &hint);
+                    }
                     heading
                 });
                 if to_top && cx.in_scroll && !menu_open {
                     // The host's scroll area: the page's head comes into view.
                     ui.scroll_into_view(&heading);
-                }
-                if matches!(page, PageId::Translation | PageId::Transcription | PageId::TalkAi) {
-                    let hint = astarot_i18n::keys::cpui::settings::translation::KEY_ENTER.to_string();
-                    crate::resources_page::info(ui, theme, &page.label().to_string(), &hint);
                 }
                 actions(ui);
             });
