@@ -6683,8 +6683,10 @@ fn language_assignments_live_in_the_speech_drawer() {
     ctx.set_window_focused(true);
     let mut target = offscreen_with_jp_fonts(1280.0, 900.0, 1.0);
     step_frames(&mut ctx, &mut target, &mut app, 4);
+    let routing_model = astarot_i18n::keys::voice::ROUTING_MODEL.to_string();
+    let routing_language = astarot_i18n::keys::voice::ROUTING_LANGUAGE.to_string();
     let fields = |ctx: &Context| ctx.accessibility().nodes.iter()
-        .filter(|(_, n)| n.role() == Role::ComboBox && matches!(n.label(), Some("Model" | "Language"))).count();
+        .filter(|(_, n)| n.role() == Role::ComboBox && matches!(n.label(), Some(label) if label == routing_model || label == routing_language)).count();
     assert_eq!(fields(&ctx), 0);
     app.node_graph_mut().drawer = DetailDrawer::Node("tts.self".into());
     step_frames(&mut ctx, &mut target, &mut app, 12);
