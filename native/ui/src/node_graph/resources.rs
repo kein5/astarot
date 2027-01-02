@@ -144,17 +144,17 @@ fn parts(uses: &[Use], resource: Resource, theme: &SegalTheme) -> Vec<BarSegment
         .collect()
 }
 
-/// A card with its name inside, as the screen has few of them and nothing else to tell apart.
+/// Standard `setting_group` surface for Resources modal groups: 15px outer heading (with
+/// optional stopped badge + info mark), 12px radius, borderless, no row dividers (Decision Set 694 D-2).
 fn card(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, stopped: bool, body: impl FnOnce(&mut Ui<'_>)) {
-    let inset = theme.spacing.medium + theme.spacing.xsmall;
-    ui.column().w_fill().p(inset).gap(theme.spacing.small).bg(theme.palette.surface).rounded(theme.radii.group).children(|ui| {
+    ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
         segal_cpui::view!(ui, theme, {
             <row class="w-full items-center gap-sm">
                 {
                     ui.text(title).w_fill()
                     .aria_role(Role::Heading)
                     .aria_label(title)
-                    .text_size(theme.typography.readout)
+                    .text_size(theme.typography.subheading)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.palette.secondary_text);
                     if stopped {
@@ -177,7 +177,14 @@ fn card(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, stopped: bool, body: i
                 }
             </row>
         });
-        body(ui);
+        ui.column()
+            .w_fill()
+            .px(theme.spacing.medium)
+            .py(theme.spacing.small)
+            .gap(theme.spacing.xsmall)
+            .bg(theme.palette.surface)
+            .rounded(theme.radii.group)
+            .children(body);
     });
 }
 
@@ -206,7 +213,8 @@ impl NodeGraphViewState {
                             actions.push(NodeGraphAction::OpenCommonSettings(Some(page)));
                         }
                     }
-                    let catalog = segal_cpui::text_link(ui, theme, &sidebar::CATALOG.to_string(), None);
+                    let catalog_label = sidebar::CATALOG.to_string();
+                    let catalog = ui.button(&catalog_label).outline().small().icon(IconName::Cube).aria_label(&catalog_label).response();
                     first.get_or_insert(catalog);
                     if catalog.clicked() && !blocked {
                         actions.push(NodeGraphAction::OpenSetting("models.catalog"));
@@ -340,15 +348,9 @@ fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&R
     // The bars end at one place, whatever the rows say.
     let state_width = uses.iter().map(|each| ui.font_system().measure(Font::ui(small), &said(each.state)).ceil() + 1.).fold(0., f32::max);
     segal_cpui::view!(ui, theme, {
-        <col class="w-full">
+        <col class="w-full gap-xs">
             {
-                for (index, each) in uses.iter().enumerate() {
-                    if index > 0 {
-                        ui.canvas(Sizing::FILL, 1.).paint(|painter| {
-                            let (w, h) = painter.size();
-                            painter.rect(Rect::new(0., 0., w, h), p.border.alpha(0.6));
-                        });
-                    }
+                for each in uses {
                     let on = each.state == State::Running;
                     let title = each.title();
                     let color = catalog::kind_visual(&each.kind, theme).1;
@@ -405,7 +407,7 @@ fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&R
                     };
                     let mut button = |ui: &mut Ui<'_>| {
                         let label = tr!(words::OPEN_NODE, name = title.clone()).to_string();
-                        let button = ui.button(words::OPEN.to_string()).ghost().small().aria_label(&label).response();
+                        let button = crate::setting_rows::text_link_labeled(ui, theme, &words::OPEN.to_string(), &label, None);
                         if button.clicked() {
                             open = Some(each.node.clone());
                         }

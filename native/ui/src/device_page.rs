@@ -979,7 +979,13 @@ impl DevicePage {
                                                     <status_readout tone={ReadoutTone::Warning} message={&key.to_string()} />
                                                 });
                                                 let enabled = ready && !auto_pending;
-                                                let manual = segal_cpui::text_link_if(ui, theme, &feedback::CHOOSE_MANUAL.to_string(), description.as_deref(), enabled);
+                                                let manual = ui
+                                                    .button(feedback::CHOOSE_MANUAL.to_string())
+                                                    .small()
+                                                    .outline()
+                                                    .disabled(!enabled)
+                                                    .row_description(description.as_deref())
+                                                    .response();
                                                 if enabled {
                                                     page.tab_stop(&manual);
                                                     auto_pressed |= manual.clicked();

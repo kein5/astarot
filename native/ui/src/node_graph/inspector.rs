@@ -90,6 +90,8 @@ impl<'a> InspectorRowLayout<'a> {
     }
 
     /// Grouped section with an optional trailing header slot (e.g., `ⓘ` tooltip or source badge).
+    /// High-density narrow-drawer (398px) variant explicitly allowed alongside `setting_group`
+    /// (`8px` radius, `1px` border, row dividers, `Role::Heading` on section titles; Decision Set 694 D-2).
     pub fn section_with_header(
         &self,
         ui: &mut Ui<'_>,
@@ -103,6 +105,8 @@ impl<'a> InspectorRowLayout<'a> {
             .children(|ui| {
                 ui.row().w_fill().items_center().gap(self.theme.spacing.xsmall).children(|ui| {
                     ui.text(title)
+                        .aria_role(Role::Heading)
+                        .aria_label(title)
                         .text_size(self.theme.typography.description)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(self.theme.palette.secondary_text)
@@ -818,12 +822,19 @@ pub(super) fn show_inspector(
                                 models.show(ui, theme, &rows, rows.stacks_in(panel.w), meta, &mut action);
                                 if translation && !is_editable_copy {
                                     let p = theme.palette;
-                                    ui.row().w_fill().items_center().px(theme.spacing.small).rounded(theme.radii.small)
+                                    ui.row().w_fill().items_center().px(theme.spacing.small).py(theme.spacing.xsmall).gap(theme.spacing.small).rounded(theme.radii.small)
                                         .bg(segal_cpui::tint_over(p.highlight_tint, p.surface)).children(|ui| {
                                             ui.text(ng::settings::TRANSLATION_DEFAULTS.to_string()).w_fill()
                                                 .text_size(theme.typography.description).text_color(p.text);
                                             let hint = ng::EDIT_NEEDS_DUPLICATE.to_string();
-                                            let copy = segal_cpui::text_link_if(ui, theme, &ng::DUPLICATE_PLAN.to_string(), Some(&hint), unlocked);
+                                            let copy = ui
+                                                .button(ng::DUPLICATE_PLAN.to_string())
+                                                .small()
+                                                .outline()
+                                                .disabled(!unlocked)
+                                                .tooltip(&hint)
+                                                .aria_description(&hint)
+                                                .response();
                                             if copy.clicked() && unlocked {
                                                 action = Some(InspectorAction::DuplicateToEdit);
                                             }
@@ -831,7 +842,15 @@ pub(super) fn show_inspector(
                                 } else if !is_editable_copy {
                                     let hint = ng::EDIT_NEEDS_DUPLICATE.to_string();
                                     let title = ng::DUPLICATE_ROW_TITLE.to_string();
-                                    if segal_cpui::text_link_if(ui, theme, &title, Some(&hint), unlocked).clicked() && unlocked {
+                                    let copy = ui
+                                        .button(&title)
+                                        .small()
+                                        .outline()
+                                        .disabled(!unlocked)
+                                        .tooltip(&hint)
+                                        .aria_description(&hint)
+                                        .response();
+                                    if copy.clicked() && unlocked {
                                         action = Some(InspectorAction::DuplicateToEdit);
                                     }
                                 }
@@ -1617,7 +1636,13 @@ fn layout_section(ui: &mut Ui<'_>, rows: &InspectorRowLayout<'_>, node: Option<&
         // The list of models has its own way to the catalog.
         if meta.kind != "core.chatbox" && !super::node_models::has_list(&meta.kind) {
             let catalog = ng::sidebar::CATALOG.to_string();
-            if rows.action_row(ui, "open-catalog", &catalog, None, &open, Some(&catalog), false, false).clicked() {
+            let mut clicked = false;
+            rows.control_row(ui, &catalog, None, |ui| {
+                clicked = ui.key("open-catalog", |ui| {
+                    crate::setting_rows::text_link_labeled(ui, rows.theme, &open, &catalog, None).clicked()
+                });
+            });
+            if clicked {
                 *action = Some(InspectorAction::Catalog);
             }
         }
@@ -1627,8 +1652,13 @@ fn layout_section(ui: &mut Ui<'_>, rows: &InspectorRowLayout<'_>, node: Option<&
             }
             let name = page.label().to_string();
             let spoken = tr!(ng::OPEN_IN_COMMON_SETTINGS, page = name.as_str()).to_string();
-            let row = rows.action_row(ui, "open-common-page", &ng::COMMON_SETTINGS.to_string(), Some(&name), &open, Some(&spoken), false, false);
-            if row.clicked() {
+            let mut clicked = false;
+            rows.control_row(ui, &ng::COMMON_SETTINGS.to_string(), Some(&name), |ui| {
+                clicked = ui.key("open-common-page", |ui| {
+                    crate::setting_rows::text_link_labeled(ui, rows.theme, &open, &spoken, None).clicked()
+                });
+            });
+            if clicked {
                 *action = Some(InspectorAction::OpenCommonSettingsPage(page));
             }
         }

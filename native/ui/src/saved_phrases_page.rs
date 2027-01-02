@@ -724,9 +724,38 @@ impl SavedPhrasesPage {
                                             let locked = !ready || recording_here || self.writes.is_pending(id) || self.texts.is_changed(id);
                                             if !slot.text.trim().is_empty() {
                                                 let mut draft = modes.get(id).is_some_and(|s| s.draft);
-                                                let check = ui.checkbox(&mut draft, text::DRAFT.to_string()).disabled(locked).response();
-                                                page.tab_stop(&check);
-                                                if check.changed() && !locked {
+                                                let draft_label = text::DRAFT.to_string();
+                                                let (mut switch_resp, row_resp) = ui
+                                                    .row()
+                                                    .w_fill()
+                                                    .items_center()
+                                                    .gap(theme.spacing.small)
+                                                    .children_with_response(|ui| {
+                                                        ui.text(&draft_label)
+                                                            .w_fill()
+                                                            .text_size(theme.typography.description)
+                                                            .text_color(if locked { p.description_text } else { p.text });
+                                                        segal_cpui::scaled_switch(
+                                                            ui,
+                                                            theme,
+                                                            &mut draft,
+                                                            "",
+                                                            segal_cpui::SwitchOptions {
+                                                                disabled: locked,
+                                                                name: Some(&draft_label),
+                                                                at_row_end: true,
+                                                                ..segal_cpui::SwitchOptions::default()
+                                                            },
+                                                        )
+                                                    });
+                                                if !locked && !switch_resp.changed() && row_resp.clicked() {
+                                                    draft = !draft;
+                                                    switch_resp.mark_changed();
+                                                    ui.focus(&switch_resp);
+                                                    ui.request_repaint();
+                                                }
+                                                page.tab_stop(&switch_resp);
+                                                if switch_resp.changed() && !locked {
                                                     self.save_slot(id, &slot.text, Some(draft), link);
                                                 }
                                             } else if slot.audio.is_none() {

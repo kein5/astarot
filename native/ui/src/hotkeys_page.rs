@@ -27,7 +27,7 @@ use astarot_i18n::tr;
 use astarot_platform::hotkey::ShortcutStatus;
 use astarot_platform::{Chord, HotkeyBinding, HotkeyError, HotkeyId, HotkeyService};
 use cpui::{IconName, Key, KeyCode, Shortcut, Sizing, Ui};
-use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, TrailingControl, setting_row_trailing, status_readout};
+use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, status_readout};
 use serde_json::{Value, json};
 
 use astarot_core::dispatch::CoreCommand;
@@ -218,9 +218,9 @@ impl HotkeysPage {
         edit_clicked
     }
 
-    /// Scrollable category cards for the read-only Hotkeys modal. Category headings sit outside
-    /// their bordered surface cards (matching Settings groups) with row dividers and generous
-    /// row height for fast scanning.
+    /// Scrollable category groups for the read-only Hotkeys modal. Follows the standard
+    /// `setting_group` surface (15px outer heading, 12px radius, borderless, no row dividers;
+    /// Decision Set 694 D-2).
     pub(crate) fn show_list_body(&self, ui: &mut Ui<'_>, theme: &SegalTheme, config: &Config, hotkeys: &dyn HotkeyService) {
         use astarot_i18n::keys::node_graph::sidebar;
         let sections = self.collect_list_sections(config, hotkeys);
@@ -239,7 +239,7 @@ impl HotkeysPage {
                 shown_any = true;
                 let section_assigned = rows.iter().filter(|(_, keys)| !keys.is_empty()).count();
                 ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                    ui.row().w_fill().items_center().px(theme.spacing.xsmall).gap(theme.spacing.small).children(|ui| {
+                    ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
                         ui.text(title)
                             .w_fill()
                             .font_semibold()
@@ -256,18 +256,12 @@ impl HotkeysPage {
                     ui.column()
                         .w_fill()
                         .px(theme.spacing.medium)
-                        .py(theme.spacing.xsmall)
+                        .py(theme.spacing.small)
+                        .gap(theme.spacing.xsmall)
                         .bg(p.surface)
-                        .border(1.0, p.border.alpha(0.6))
                         .rounded(theme.radii.group)
                         .children(|ui| {
-                            for (idx, (label, keys)) in visible.iter().enumerate() {
-                                if idx > 0 {
-                                    ui.canvas(cpui::Sizing::FILL, 1.0).paint(|painter| {
-                                        let (w, h) = painter.size();
-                                        painter.rect(cpui::Rect::new(0.0, 0.0, w, h), p.border.alpha(0.35));
-                                    });
-                                }
+                            for (label, keys) in visible {
                                 let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
                                 shortcut_row(ui, theme, label, &key_refs);
                             }
@@ -1074,29 +1068,11 @@ impl HotkeysPage {
                     {
                         self.row(ui, theme, page, QUICK_CHAT, config, link, hotkeys, ready, busy);
                         // The window opens from here too, with or without a key: as its hotkey
-                        // opens it, while the hotkeys are paused for this page.
+                        // opens it, while the hotkeys are paused for this page (Decision Set 694 D-1).
                         let open_label = quick_chat::OPEN.to_string();
-                        let mut open_clicked = false;
-                        setting_row_trailing(ui, theme, &open_label, None, TrailingControl::Button, |ui| {
-                            let mut s = ui.theme();
-                            let side = s.control_height_sm;
-                            s.spacing = 0.0;
-                            let open = ui.with_theme(s, |ui| {
-                                ui.button("")
-                                    .w(side)
-                                    .icon(cpui::IconName::ArrowRight)
-                                    .icon_only()
-                                    .small()
-                                    .outline()
-                                    .aria_label(&open_label)
-                                    .tooltip(&open_label)
-                                    .response()
-                            });
-                            page.tab_stop(&open);
-                            open_clicked = open.clicked();
-                            open.focused()
-                        }, |_| {});
-                        if open_clicked {
+                        let open = segal_cpui::text_link(ui, theme, &open_label, None);
+                        page.tab_stop(&open);
+                        if open.clicked() {
                             self.open_quick_chat = true;
                         }
                     }
