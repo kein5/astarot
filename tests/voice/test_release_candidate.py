@@ -12,6 +12,17 @@ from tools.prepare_release import check_run, main as prepare_release_main, prepa
 SHA = "a" * 40
 VERSION = "3.6.0-beta.1"
 BRANCH = "release/3.6"
+ZIP = f"ASTAROT-{VERSION}-windows-x64.zip"
+SETUP = f"ASTAROT-{VERSION}-windows-x64-setup.exe"
+
+
+def test_windows_release_names_change_at_the_first_0_11_beta():
+    assert release_candidate.windows_files("0.10.0-beta.1") == ("ASTAROT.zip", "ASTAROT_setup.exe")
+    for version in ("0.11.0-beta.1", "0.13.0-beta.1"):
+        assert release_candidate.windows_files(version) == (
+            f"ASTAROT-{version}-windows-x64.zip",
+            f"ASTAROT-{version}-windows-x64-setup.exe",
+        )
 
 
 @pytest.fixture
@@ -32,11 +43,11 @@ def candidate(tmp_path):
 def test_stage_alias_and_verify(candidate):
     result = verify(candidate, "windows", SHA, VERSION)
     by_name = {entry["name"]: entry for entry in result["assets"]}
-    assert "ASTAROT_setup.exe" in by_name
-    assert (candidate / "ASTAROT.zip.sha256").read_bytes() == by_name["ASTAROT.zip"][
+    assert SETUP in by_name
+    assert (candidate / (ZIP + ".sha256")).read_bytes() == by_name[ZIP][
         "sha256"
     ].encode("ascii")
-    assert not (candidate / "ASTAROT_setup.exe.sha256").exists()
+    assert not (candidate / (SETUP + ".sha256")).exists()
 
 
 def test_prepare_preserves_installer_checksums(candidate, tmp_path, monkeypatch):
@@ -59,11 +70,11 @@ def test_prepare_preserves_installer_checksums(candidate, tmp_path, monkeypatch)
 
     monkeypatch.setattr(subprocess, "run", download)
     payload = prepare(tmp_path / "draft", {"windows": "123"}, SHA, VERSION, BRANCH)
-    assert (payload / "ASTAROT.zip.sha256").read_bytes() == (
-        candidate / "ASTAROT.zip.sha256"
+    assert (payload / (ZIP + ".sha256")).read_bytes() == (
+        candidate / (ZIP + ".sha256")
     ).read_bytes()
-    assert len((payload / "ASTAROT.zip.sha256").read_bytes()) == 64
-    assert not (payload / "ASTAROT_setup.exe.sha256").exists()
+    assert len((payload / (ZIP + ".sha256")).read_bytes()) == 64
+    assert not (payload / (SETUP + ".sha256")).exists()
 
 
 def _draft(candidate, tmp_path, monkeypatch, attestation):
@@ -99,12 +110,12 @@ def test_every_candidate_file_needs_provenance_from_its_workflow_and_commit(cand
         assert options["--source-digest"] == SHA
         assert options["--source-ref"] == f"refs/heads/{BRANCH}"
         assert "--deny-self-hosted-runners" in argv
-    assert (payload / "ASTAROT.zip").is_file()
+    assert (payload / ZIP).is_file()
 
 
 def test_a_file_without_valid_provenance_stops_the_draft(candidate, tmp_path, monkeypatch):
     def refuse(argv):
-        if argv[3].endswith("ASTAROT_setup.exe"):
+        if argv[3].endswith(SETUP):
             raise subprocess.CalledProcessError(1, argv, stderr="no attestations found")
 
     _, run_prepare = _draft(candidate, tmp_path, monkeypatch, refuse)
@@ -115,7 +126,7 @@ def test_a_file_without_valid_provenance_stops_the_draft(candidate, tmp_path, mo
 def test_a_windows_candidate_has_no_cuda_package(tmp_path):
     # Up to 0.5 the candidate also carried VRCT-VOX_cuda.zip; one package now serves every PC.
     assets = []
-    for name in ("ASTAROT.zip", "ASTAROT_cuda.zip", f"ASTAROT_{VERSION}_x64-setup.exe"):
+    for name in (ZIP, "ASTAROT_cuda.zip", f"ASTAROT_{VERSION}_x64-setup.exe"):
         path = tmp_path / name
         path.write_bytes(b"inspected synthetic output")
         assets.append(path)
@@ -124,7 +135,7 @@ def test_a_windows_candidate_has_no_cuda_package(tmp_path):
 
 
 def test_checksum_newline_is_rejected(candidate):
-    path = candidate / "ASTAROT.zip.sha256"
+    path = candidate / (ZIP + ".sha256")
     path.write_bytes(path.read_bytes() + b"\n")
     with pytest.raises(ValueError, match="sidecar"):
         verify(candidate, "windows", SHA, VERSION)
@@ -223,7 +234,7 @@ def test_rejects_modified_or_misidentified_candidate(candidate, mutation):
     path = candidate / "candidate-manifest.json"
     data = json.loads(path.read_text())
     if mutation == "bytes":
-        (candidate / "ASTAROT.zip").write_bytes(b"tampered")
+        (candidate / ZIP).write_bytes(b"tampered")
     elif mutation in ("commit", "version", "repository"):
         data[mutation] = "unexpected"
     elif mutation == "path":

@@ -108,7 +108,7 @@ class TemplateTests(unittest.TestCase):
         # ADR-014, 2.10: the package's name from 0.7.0, and the one a release up to 0.6.x has.
         self.assertIn('!define SOFTWARE_DOWNLOAD_FILENAME "ASTAROT.zip"', TEMPLATE)
         self.assertIn('!define OLD_SOFTWARE_DOWNLOAD_FILENAME "VRCT-VOX.zip"', TEMPLATE)
-        url = TEMPLATE.index('StrCpy $cmder_dl "https://github.com/kein5/astarot/releases/download/$release_revision/$file_name"')
+        url = TEMPLATE.index('StrCpy $cmder_dl "https://github.com/kein5/astarot/releases/download/$release_revision/$remote_package"')
         old = TEMPLATE.index('StrCpy $file_name "${OLD_SOFTWARE_DOWNLOAD_FILENAME}"')
         self.assertLess(old, url)
         self.assertEqual(TEMPLATE.count("${OLD_SOFTWARE_DOWNLOAD_FILENAME}"), 1)
@@ -116,7 +116,9 @@ class TemplateTests(unittest.TestCase):
         # Never for this installer's own version, which is built with the package under its new name.
         self.assertIn('${If} $effective_version != "${VERSION}"', chosen)
         self.assertIn('${If} $0 == "0."', chosen)
-        self.assertIn("${AndIf} $3 < 7", chosen)
+        self.assertIn("${If} $3 < 7", chosen)
+        self.assertIn("${ElseIf} $3 < 11", TEMPLATE)
+        self.assertIn('StrCpy $remote_package "ASTAROT-$effective_version-windows-x64.zip"', TEMPLATE)
 
     def test_no_checksum_file_is_deleted_when_none_was_downloaded(self):
         for line in TEMPLATE.splitlines():
