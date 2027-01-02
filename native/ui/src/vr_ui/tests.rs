@@ -1174,7 +1174,7 @@ fn the_chat_is_turned_on_here_only_after_the_desktop_did_once() {
     stage.turn(&[]);
     assert_eq!((stage.page(), stage.io(Io::Chatbox).state), (Some(Page::Notices), IoState::Blocked));
     let words = stage.io(Io::Chatbox).words.clone();
-    assert!(words.starts_with("先にデスクトップで確認してください。\n設定の「VRChat」で「VRChatにメッセージを送信する」を"), "{words}");
+    assert!(words.starts_with("先にデスクトップで確認してください。設定の「VRChat」で「VRChatにメッセージを送信する」を"), "{words}");
     assert!(stage.notices()[0].says(&words));
     assert!(!sends(&mut stage) && !stage.ui.writes.has_pending(), "the core was not asked");
 
@@ -1200,7 +1200,7 @@ fn a_workflow_that_does_not_send_to_the_chat_says_what_to_do_about_it() {
     let mut neither = one_way.clone();
     neither.routes.get_mut("chat_chatbox").unwrap().on = false;
     let why = chat(&neither).unwrap_err();
-    assert!(why.starts_with("先にデスクトップで確認してください。\nノードグラフで「VRChatチャット送信」を"), "{why}");
+    assert!(why.starts_with("先にデスクトップで確認してください。ノードグラフで「VRChatチャット送信」を"), "{why}");
     // It was agreed to, and the node is off: that is how the workflow was made.
     for node in &mut neither.graph.nodes {
         node.confirm_consent();

@@ -2954,7 +2954,7 @@ mod tests {
             );
             assert_eq!(
                 tr!(text::BACKEND_EXITED, code = "3").to_string(),
-                "バックエンドが異常終了しました（終了コード: 3）"
+                "ASTAROTの内部処理が予期せず終了しました（終了コード: 3）"
             );
             assert_eq!(
                 tr!(text::MIC_START_FAILED).to_string(),
@@ -3707,7 +3707,7 @@ mod tests {
             let _language = astarot_i18n::testing::use_language("ja");
             assert_eq!(
                 state.lock().unwrap().snapshot().last_error.as_deref(),
-                Some("バックエンドが異常終了しました（終了コード: 101）")
+                Some("ASTAROTの内部処理が予期せず終了しました（終了コード: 101）")
             );
         }
         {
@@ -3743,7 +3743,7 @@ mod tests {
             let _language = astarot_i18n::testing::use_language("ja");
             assert_eq!(
                 state.lock().unwrap().snapshot().mute_sync_notice.as_deref(),
-                Some("OSCQuery との接続不可により VRChat ミュート同期が自動解除されました（開始前に設定を確認してください）")
+                Some("VRChatと接続できないため（OSCQuery）、VRChatミュート同期を自動でオフにしました。開始前に設定を確認してください。")
             );
         }
         {

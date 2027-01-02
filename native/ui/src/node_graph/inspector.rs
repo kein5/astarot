@@ -1934,9 +1934,9 @@ mod tests {
         assert!(texts.iter().any(|t| t == "接続中の入力"), "missing connected inputs section: {texts:?}");
         assert!(texts.iter().any(|t| t == "受信用の翻訳と共有・追加メモリなし"), "missing shared server badge: {texts:?}");
         assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some("受信用の翻訳とサーバーを共有（追加メモリなし）")));
-        assert!(texts.iter().any(|t| t == "安全の囲い固定"));
+        assert!(texts.iter().any(|t| t == "安全ルール固定"));
         assert!(tree.nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some("追加の指示")
-            && n.description().is_some_and(|hint| hint.contains("安全の囲いは固定で外せません"))));
+            && n.description().is_some_and(|hint| hint.contains("安全ルールは固定で外せません"))));
         assert!(texts.iter().any(|t| t.contains("接続中の2件の入力すべて")), "missing shared settings note: {texts:?}");
         // Decision set 547: no route-translate switch on tx.send!
         let route_translate = ng::ROUTE_TRANSLATE.to_string();

@@ -2636,7 +2636,7 @@ mod tests {
         assert_eq!(found("フォント", "ja"), ["display.font", "advanced.obs_browser_source_font_size", "advanced.obs_browser_source_font_color"]);
         // By its description, and by the words of its choices.
         assert_eq!(found("文字と余白", "ja"), ["display.scaling"]);
-        for term in ["Codec Decoder", "w384-48k", "Voice Caption", "声の説明", "デコーダー"] {
+        for term in ["音声デコーダー", "w384-48k", "声の指定", "声の説明", "デコーダー"] {
             assert_eq!(found(term, "ja"), ["tts.japanese_model"]);
         }
         assert_eq!(found("チャットボックスに送信", "ja"), ["voice_route.outputs"]);
