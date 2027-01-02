@@ -27,6 +27,7 @@
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
+pub(crate) mod catalog_view;
 pub(crate) mod choices;
 mod recommendations;
 
@@ -662,6 +663,8 @@ pub struct ModelDownloads {
     anchor_model: Option<String>,
     /// Card container responses recorded during the current pass's `show_rows` calls.
     scroll_anchors: Vec<(cpui::Response, bool)>,
+    /// Filter, search, infinite-scroll, and list-expansion state of the redesigned catalog.
+    catalog_view: catalog_view::CatalogViewState,
 }
 
 impl ModelDownloads {
@@ -1667,6 +1670,18 @@ impl ModelDownloads {
         model_hardware::warning(&model.needs, &self.hardware, &mode)
     }
 
+    /// Whether hardware has been measured and confirms `model` fits this PC with headroom.
+    pub fn fits_pc(&self, model: &CatalogModel) -> bool {
+        let Some(mode) = (if model.target == "translation" {
+            model_hardware::translation_device_mode(&self.translation_device, &self.hardware)
+        } else {
+            Some(self.device_modes.get(&model.target).cloned().unwrap_or_else(|| "auto".to_owned()))
+        }) else {
+            return false;
+        };
+        model_hardware::fits(&model.needs, &self.hardware, &mode)
+    }
+
     /// Takes a probe's answer as given, for a screen drawn without a core.
     #[doc(hidden)]
     pub fn set_hardware_for_test(&mut self, hardware: &Value) {
@@ -2009,6 +2024,65 @@ impl ModelDownloads {
         self.show_with_config_and_navigation(ui, theme, config, link, urls, now, stops, None);
     }
 
+    /// Whether the catalog search field currently has text (for staged Escape handling).
+    pub fn has_active_search_query(&self) -> bool {
+        self.catalog_view.has_query()
+    }
+
+    /// Clears the catalog search field and resets scroll/pagination.
+    pub(crate) fn clear_search_query(&mut self) {
+        self.catalog_view.clear_query();
+    }
+
+    /// Whether a catalog popover (tags, quantizations, or voices) was open in the previous pass.
+    pub(crate) fn popover_open(&self) -> bool {
+        self.catalog_view.popover_open
+    }
+
+    /// Draws the compact top-bar controls (help info, family count, GPU refresh, Grid/List toggle)
+    /// inside a modal title bar.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn show_modal_header_controls(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        config: Option<&Config>,
+        link: Option<&CoreLink>,
+        stops: &mut dyn FnMut(&cpui::Response),
+        narrow: bool,
+    ) {
+        catalog_view::show_header_controls(self, ui, theme, config, link, stops, narrow, true);
+    }
+
+    /// Draws the full catalog inside the sidebar Models modal with fixed top chrome and a dedicated
+    /// infinite-scroll container.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_in_modal(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        config: Option<&Config>,
+        link: Option<&CoreLink>,
+        urls: &dyn UrlOpener,
+        now: Instant,
+        stops: &mut dyn FnMut(&cpui::Response),
+        on_open_transcription: Option<&mut dyn FnMut()>,
+    ) {
+        catalog_view::show_catalog(
+            self,
+            ui,
+            theme,
+            config,
+            link,
+            urls,
+            now,
+            stops,
+            on_open_transcription,
+            true,
+            true,
+        );
+    }
+
     /// Same as [`Self::show_with_config`], with an optional callback to open the Speech
     /// recognition (ASR) Settings page when switching to the bundled server fails.
     #[allow(clippy::too_many_arguments)]
@@ -2023,25 +2097,19 @@ impl ModelDownloads {
         stops: &mut dyn FnMut(&cpui::Response),
         on_open_transcription: Option<&mut dyn FnMut()>,
     ) {
-        if self.models.is_empty() {
-            self.fetch.show_missing(ui, theme, link.is_some_and(CoreLink::is_ready), stops, [text::LOADING, text::CATALOG_ERROR, text::CATALOG_EMPTY]);
-            return;
-        }
-        segal_cpui::view!(ui, theme, {
-            <text class="text-description text-muted">{tr!(text::HELP)}</text>
-        });
-        if let Some(refusal) = self.refusal() {
-            segal_cpui::view!(ui, theme, {
-                <status_readout tone={ReadoutTone::Failed} message={&refusal} />
-            });
-        }
-        self.bundled_proposal.show_outcome(ui, theme);
-        if let Some(config) = config {
-            Self::layout_switch(ui, theme, config, stops);
-        }
-        self.show_hardware_refresh(ui, theme, link, stops);
-        let pressed = self.show_rows(ui, theme, config, link, stops, None);
-        self.after_rows_with_navigation(ui, theme, config, link, urls, now, pressed, on_open_transcription);
+        catalog_view::show_catalog(
+            self,
+            ui,
+            theme,
+            config,
+            link,
+            urls,
+            now,
+            stops,
+            on_open_transcription,
+            false,
+            false,
+        );
     }
 
     /// The button that has the probe the warnings read measure the PC again, on the user's press,
