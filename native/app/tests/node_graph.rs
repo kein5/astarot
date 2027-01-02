@@ -4051,8 +4051,15 @@ fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
     open_resources(&mut ctx, &mut target, &mut app);
     assert!(!core.config().read(keys::WORKFLOW_CARD_DISMISSED));
     press_in_resources(&mut ctx, &mut target, &mut app, &ng::sidebar::CATALOG.to_string());
-    assert_eq!(app.settings_frame().revealed_setting().map(|e|e.id),Some("models.catalog"));
-    save_offscreen_png(&target,"model-catalog.png");
+    let end = Instant::now() + TIMEOUT;
+    while !ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Dialog && n.label() == Some(&ng::sidebar::MODELS.to_string()))
+        || app.downloads_mut().models().is_empty()
+    {
+        assert!(Instant::now() < end, "Model Catalog modal never opened or finished loading");
+        step_frames(&mut ctx, &mut target, &mut app, 1);
+    }
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    save_offscreen_png(&target, "model-catalog.png");
     app.open_graph_workspace();
     step_frames(&mut ctx, &mut narrow, &mut app, 4);
     click_access_node(&mut ctx, &mut narrow, &mut app, &close);

@@ -1060,7 +1060,7 @@ fn a_late_gpu_reading_does_not_invent_a_startup_budget() {
     outlook.vram_limit = None;
     let stage = Stage::new(PageId::Resources, 1280., 720., 1., Some(snap));
     let texts = stage.all_texts();
-    assert!(texts.iter().any(|t| t.contains("開始判定には上限がありません")));
+    assert!(texts.iter().any(|t| t.contains("安全モードの上限がないため")));
     assert!(!texts.iter().any(|t| t.contains("余裕あり")));
 }
 
@@ -1099,7 +1099,7 @@ fn pointing_at_the_bars_names_what_is_drawn_there() {
         (others, "ほかのアプリ: 2.3 GiB（全体12.0 GiBの19%）"),
         (mic, "マイク入力: 1007 MiB（全体12.0 GiBの8%）"),
         (tts, "テキスト読み上げ（TTS）: 2.8 GiB（全体12.0 GiBの24%）"),
-        (left, "終了待ちのプロセス: 512 MiB（全体12.0 GiBの4%）"),
+        (left, "終了を待っている処理: 512 MiB（全体12.0 GiBの4%）"),
         (
             added,
             "オンにしたときの増加分（+ボイスチェンジャー（RVC））: 1.3 GiB（全体12.0 GiBの11%）",
@@ -1189,7 +1189,7 @@ fn every_part_is_listed_with_its_amount_and_swatch() {
         (
             "本体（翻訳・OCR含む）",
             Some(
-                "ローカル翻訳とチャット読み取りはASTAROT本体と同じプロセスで動くため、実測では本体にまとめて集計されます。",
+                "ローカル翻訳とチャット読み取りはASTAROT本体の中で一緒に動くため、実測では本体にまとめて集計されます。",
             ),
         ),
         ("空き", None),

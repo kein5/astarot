@@ -2466,7 +2466,7 @@ impl App for SettingsApp {
                                     let panel = NodeGraphContext { width: size.0, height: size.1, ..workspace_cx };
                                     self.node_graph.resource_cards(ui, &panel, false, &mut links);
                                     for link in links {
-                                        if self.node_graph.may_leave(link.clone()) {
+                                        if matches!(link, NodeGraphAction::OpenModelDialog) || self.node_graph.may_leave(link.clone()) {
                                             graph_actions.push(link);
                                         } else {
                                             ui.close_dialog(SIDEBAR_DIALOG);

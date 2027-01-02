@@ -209,7 +209,7 @@ impl NodeGraphViewState {
                     let catalog = segal_cpui::text_link(ui, theme, &sidebar::CATALOG.to_string(), None);
                     first.get_or_insert(catalog);
                     if catalog.clicked() && !blocked {
-                        actions.push(NodeGraphAction::OpenSetting("models.catalog"));
+                        actions.push(NodeGraphAction::OpenModelDialog);
                     }
                 }
             </row>
