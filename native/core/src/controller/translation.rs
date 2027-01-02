@@ -2214,6 +2214,14 @@ impl Core {
         Checked { available, deferred: true, ..Checked::NONE }
     }
 
+    /// A saved local address is tried on selection even after an unsuccessful startup check.
+    pub(super) fn translator_has_connection_to_check(&self, engine: &str) -> bool {
+        self.engine_status(engine) || Provider::from_engine(engine)
+            .filter(|provider| provider.local())
+            .and_then(url_key)
+            .is_some_and(|key| !self.config().read(key).is_empty())
+    }
+
     /// Makes sure an engine left unchecked at start-up has been checked (#457): connects with
     /// the saved credentials, keeps the session and tells the UI the models. `false` when the
     /// engine cannot be used; it is then no longer selectable.
