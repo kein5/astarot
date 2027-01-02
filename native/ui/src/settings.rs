@@ -4351,7 +4351,7 @@ impl SettingsApp {
                         |ui| {
                             let mut focused = false;
                             segal_cpui::view!(ui, theme, {
-                                <row class="gap-[6.0] items-center">
+                                <row class="w-full justify-end gap-[6.0] items-center">
                                     {
                                         let can_start = !changing && snap.ready && known && mic.block.is_none() && !mic.pending
                                             && !waiting_for_logs
@@ -4456,41 +4456,33 @@ impl SettingsApp {
                         Some(desc),
                         |ui| {
                             let mut focused = false;
+                            let output_switch = |ui: &mut Ui<'_>, on: &mut bool, label_key: astarot_i18n::Key| {
+                                let label = label_key.to_string();
+                                crate::setting_rows::labeled_trailing_switch(
+                                    ui,
+                                    theme,
+                                    on,
+                                    &label,
+                                    SwitchOptions { name: Some(&label), description: Some(desc), ..SwitchOptions::default() },
+                                )
+                            };
                             segal_cpui::view!(ui, theme, {
                                 <col class="w-full gap-[4.0]">
                                     {
-                                        let r1 = scaled_switch(
-                                            ui,
-                                            theme,
-                                            &mut self.realtime_translation,
-                                            tr!(text::voice_route::TRANSLATION),
-                                            SwitchOptions { description: Some(desc), ..SwitchOptions::default() },
-                                        );
+                                        let r1 = output_switch(ui, &mut self.realtime_translation, text::voice_route::TRANSLATION);
                                         page.reveal_target(ui, "voice_route.outputs", &r1);
                                         if r1.changed() {
                                             realtime_actions.translation_toggled = true;
                                         }
-                                        let r2 = scaled_switch(
-                                            ui,
-                                            theme,
-                                            &mut self.realtime_chatbox,
-                                            tr!(text::voice_route::CHATBOX),
-                                            SwitchOptions { description: Some(desc), ..SwitchOptions::default() },
-                                        );
+                                        let r2 = output_switch(ui, &mut self.realtime_chatbox, text::voice_route::CHATBOX);
                                         if r2.changed() {
                                             realtime_actions.chatbox_toggled = true;
                                         }
-                                        let r3 = scaled_switch(
-                                            ui,
-                                            theme,
-                                            &mut self.realtime_caption_overlay,
-                                            tr!(text::voice_route::CAPTION_OVERLAY),
-                                            SwitchOptions { description: Some(desc), ..SwitchOptions::default() },
-                                        );
+                                        let r3 = output_switch(ui, &mut self.realtime_caption_overlay, text::voice_route::CAPTION_OVERLAY);
                                         if r3.changed() {
                                             realtime_actions.caption_overlay_toggled = true;
                                         }
-                                        let r4 = scaled_switch(ui, theme, &mut self.realtime_tts, tr!(main_page::TTS), SwitchOptions { description: Some(desc), ..SwitchOptions::default() });
+                                        let r4 = output_switch(ui, &mut self.realtime_tts, main_page::TTS);
                                         if r4.changed() {
                                             realtime_actions.tts_toggled = true;
                                         }

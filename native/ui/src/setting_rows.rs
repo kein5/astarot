@@ -30,6 +30,39 @@ use astarot_core::protocol::input::{FromRequest, KeyAndUrl, KeyAndUrlError, Spee
 use crate::core_link::{CoreError, CoreLink, RequestSlot};
 use crate::settings_frame::PageUi;
 
+/// A full-width label + right-aligned switch row where clicking either the label text or the
+/// switch toggles the value once and moves keyboard focus to the switch.
+pub fn labeled_trailing_switch(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    on: &mut bool,
+    label: &str,
+    options: SwitchOptions<'_>,
+) -> Response {
+    let disabled = options.disabled;
+    let (mut response, target) = ui
+        .row()
+        .w_fill()
+        .items_center()
+        .justify_between()
+        .gap(theme.spacing.small)
+        .disabled(disabled)
+        .children_with_response(|ui| {
+            let color = if disabled { theme.palette.description_text } else { theme.palette.text };
+            ui.text(label).text_size(theme.typography.body).text_color(color);
+            scaled_switch(ui, theme, on, "", SwitchOptions { at_row_end: true, ..options })
+        });
+    let let_go = target.released() || response.released();
+    let across = let_go && !response.clicked() && (target.hovered() || response.hovered());
+    if !response.changed() && (target.clicked() || across) && !disabled {
+        *on = !*on;
+        response.mark_changed();
+        ui.focus(&response);
+        ui.request_repaint();
+    }
+    response
+}
+
 /// Why the core refused a change, in words: the notice of its reason or code where it has one
 /// that needs no value, else the general words with the code to report.
 pub fn refusal_words(error: &CoreError, endpoint: &str) -> String {
