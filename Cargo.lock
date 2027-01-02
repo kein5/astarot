@@ -6096,9 +6096,9 @@ dependencies = [
 
 [[package]]
 name = "segal-cpui"
-version = "0.7.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1192c08a644122e43177e8645237c90df74e1b6d5dfb77991398f9293a2e6355"
+checksum = "32544d750675df3ae4c7bc6e4e4e784988b48452c203dace65a2fdf9be167bfe"
 dependencies = [
  "cpui",
  "segal-cpui-macros",
@@ -6107,9 +6107,9 @@ dependencies = [
 
 [[package]]
 name = "segal-cpui-macros"
-version = "0.7.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df6e157c0ed85e03d7419f9dbe227d7807c4f719ac41fcc190d7b4326f51c0e0"
+checksum = "068c7891ee45654d40e806f949a55f4198f46614554ba9a3f3d74de1911641fb"
 
 [[package]]
 name = "self_cell"
