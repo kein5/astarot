@@ -250,3 +250,12 @@ fn a_runtime_that_waits_for_a_restart_offers_no_other_download() {
     assert!(stage.named(Role::Button, &review_name(DIRECTML)).is_empty(), "fetching again in this run would change nothing");
     assert!(!stage.node(Role::Button, &review_name("VOICEVOX")).is_disabled(), "another runtime can still be reviewed");
 }
+
+#[test]
+fn voicevox_review_formats_notice_as_structured_bullets() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::new(json!({}));
+    stage.click(Role::Button, &format!("{} · VOICEVOXの実行環境", text::REVIEW));
+    assert!(stage.says("・取得物："), "{:?}", stage.names());
+    assert!(stage.says("・規約と禁止事項："), "{:?}", stage.names());
+}

@@ -21,8 +21,8 @@ pub(crate) fn cause(words: &str) -> &str {
         let rest = &words[end..];
         match mark {
             '。' => Some(end),
-            // A period in a name or a number has no space after it.
-            '.' if rest.starts_with(' ') && !rest.trim_start().starts_with(char::is_lowercase) => Some(end),
+            // A period in a name or a number has no space or newline after it.
+            '.' if rest.starts_with([' ', '\n']) && !rest.trim_start().starts_with(char::is_lowercase) => Some(end),
             _ => None,
         }
     };

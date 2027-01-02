@@ -1123,7 +1123,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             several.words(),
-            "Text to speech still needs what to read aloud, a voice model. Set them up in Settings → Text to speech (TTS)."
+            "Text to speech still needs what to read aloud, a voice model.\nSet them up in Settings → Text to speech (TTS)."
         );
         // One thing missing is said by its own sentence.
         let single = Block::parse(&json!({ "ready": false, "reason": "tts_model", "action": "tts_models", "missing": ["tts_model"] }))
