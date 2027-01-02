@@ -405,7 +405,7 @@ Opening a page never saves anything, and saving one field never switches what a 
 
 While a page that sets keys (Hotkeys or Saved phrases) has focus, the hotkeys are paused, so a key pressed there does nothing else. They work again as saved when another page or window takes over.
 
-Translation, Speech recognition and Talk AI say on screen that Enter saves API keys. On the other pages, the page heading's tooltip says that changes apply at once.
+Translation, Speech recognition and Talk AI show the Enter shortcut beside the API keys. Their page headings explain automatic saving in a tooltip. On the other pages, the page heading's tooltip says that changes apply at once.
 
 While a change waits for the app to start again, the page says so in the warning color. The setting changed carries the warning badge "Restart needed" with a plain "Restart now" button under it (#1533). Nothing restarts by itself.
 
@@ -910,7 +910,7 @@ Quick Chatは5秒たっても応答がなければ、編集に戻れることを
 
 キーを決めるページ（「ホットキー」と「定型文」）にフォーカスがあるあいだはホットキーを止めます。押したキーでほかの操作が動かないようにするためです。別のページへ移るか別のウィンドウに切り替えると、保存したキーに戻します。
 
-翻訳、音声認識、おしゃべりAIのページでは、APIキーをEnterで保存することを画面に書きます。ほかのページでは、変更がすぐに反映されることを見出しのツールチップで伝えます。
+翻訳、音声認識、おしゃべりAIのページでは、APIキーの入力欄の近くにEnterで保存することを表示し、ほかの変更の自動保存はページ見出しのツールチップで説明します。ほかのページでは、変更がすぐに反映されることを見出しのツールチップで伝えます。
 
 再起動を待つ変更があるあいだは、そのことを警告の色で書きます。変えた設定には「再起動が必要」の印を付け、その下に「今すぐ再起動」の普通のボタンを置きます（#1533）。自動では再起動しません。
 

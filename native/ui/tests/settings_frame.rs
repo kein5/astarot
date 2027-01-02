@@ -929,6 +929,7 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
         "Voice changer (RVC)",
         "More pages (1)",
         "First-run setup",
+        "Translation", // The page heading’s save hint.
         FIELD,
         "More settings",
     ];
@@ -943,6 +944,8 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
 
     // Shift+Tab goes the same way back.
     stage.tab_to(Role::TextInput, FIELD);
+    stage.shift_tab();
+    assert!(stage.is_focused(Role::Button, "Translation"));
     stage.shift_tab();
     assert!(stage.is_focused(Role::Button, "First-run setup"), "{:?}", stage.focused());
     stage.shift_tab();
@@ -1344,8 +1347,7 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
         // hint on headings except About and credential pages; the diagnostic status footer stays hidden in normal mode.
         assert_eq!(has("読み上げを停止"), page == PageId::Hotkeys, "{}: {texts:?}", page.id());
         assert!(has("ASTAROTの音声出力をミュート"), "{}: {texts:?}", page.id());
-        let credentials = matches!(page, PageId::Translation | PageId::Transcription | PageId::TalkAi);
-        assert_eq!(has("APIキーはEnterで保存します。ほかの変更は自動で保存します。"), credentials, "{}", page.id());
+        assert!(!has("APIキーはEnterで保存します。ほかの変更は自動で保存します。"), "{}", page.id());
         assert!(!has("このページの変更はすぐに反映されます"));
         assert!(!texts.iter().any(|text| text.starts_with("設定を読み込みました")), "{}: {texts:?}", page.id());
     }
@@ -2204,6 +2206,13 @@ fn check_lead_and_hint(language: &str, height: f32, (setting, name, lead, detail
         ctx.accessibility().nodes.into_iter().find(|(_, node)| node.role() == Role::Label && node.value() == Some(words)).and_then(|(_, node)| node.bounds())
     };
     let label = shown(&ctx, &name).unwrap_or_else(|| panic!("{language}: {setting}: the row's name is not shown"));
+    if matches!(setting, "experimental_features.saved_phrases" | "experimental_features.sound_events" | "experimental_features.avatar_parameters") {
+        assert!(shown(&ctx, &lead).is_none());
+        assert!(shown(&ctx, &details).is_none());
+        let combined = format!("{lead}\n\n{details}");
+        assert!(ctx.accessibility().nodes.iter().any(|(_, node)| node.role() == Role::Switch && node.label() == Some(name.as_str()) && node.description() == Some(combined.as_str())), "{language}: {setting}");
+        return;
+    }
     let sentence = shown(&ctx, &lead).unwrap_or_else(|| panic!("{language}: {setting}: the sentence is not on screen"));
     assert!(sentence.y0 >= label.y1 - 0.5, "{language}: {setting}: the sentence is under the row's name: {sentence:?} {label:?}");
     assert!(sentence.x0 < label.x0 + 0.5, "{language}: {setting}: the sentence is in the column of the row's name: {sentence:?} {label:?}");
@@ -2257,7 +2266,7 @@ fn the_usage_data_hint_and_sentence_stay_visible_in_short_and_tall_windows() {
 /// beyond itself), and the check at start says that it asks at each start, with what it asks and
 /// sends as that hint (DESIGN.md: what leaves the PC).
 #[test]
-fn the_experimental_features_and_the_check_at_start_keep_their_sentence_on_screen_and_their_details_in_a_hint_under_it() {
+fn external_features_and_update_checks_keep_their_leads_while_local_features_use_hints() {
     use astarot_i18n::keys::app_update;
     use astarot_i18n::keys::config_page::experimental_features::items;
     use astarot_i18n::keys::cpui::settings::experimental_features as cpui_experimental;

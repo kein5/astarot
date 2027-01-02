@@ -788,9 +788,9 @@ impl RvcPage {
                             self.sources_read.send_command(link, CoreCommand::GetDirectVoiceSources);
                         }
                         // Start and Stop, and what Start waits for.
-                        if saved["rvc_device"].as_str().is_none_or(|device| matches!(device, "" | "auto" | "cpu")) {
+                        if saved["rvc_device"] == "cpu" {
                             segal_cpui::view!(ui, theme, {
-                                <text class="w-full text-description text-secondary">{voice_ui::RVC_CPU_LOAD_WARNING.to_string()}</text>
+                                <status_readout tone={ReadoutTone::Warning} message={&voice_ui::RVC_CPU_LOAD_WARNING.to_string()} />
                             });
                         }
                     }

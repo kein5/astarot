@@ -473,7 +473,8 @@ fn a_group_aligns_downloads_under_its_heading_and_excludes_other_targets() {
     stage.frames(4);
     let heading = model_catalog::group::ASR.to_string();
     let nodes = stage.nodes();
-    let title = nodes.iter().find(|(_, n)| n.label().is_some_and(|label| label.starts_with(&heading))).unwrap().1.bounds().unwrap();
+    assert!(nodes.iter().any(|(_, n)| n.label() == Some(heading.as_str()) && n.description() == Some(model_catalog::group_help::ASR.to_string().as_str())));
+    let title = nodes.iter().find(|(_, n)| n.is_expanded().is_some() && n.label().is_some_and(|label| label.starts_with(&heading))).unwrap().1.bounds().unwrap();
     let button = |name: &str| stage.node(Role::Button, &tr!(model_catalog::REVIEW_NAMED, name = name).to_string()).bounds().unwrap();
     let first = button("Free Voice");
     let second = button("Odd Terms");
@@ -859,11 +860,12 @@ fn other_catalog_buttons_fire_on_first_click_near_viewport_bottom() {
 
     let vad = model_catalog::group::VAD.to_string();
     let heading = ctx.accessibility().nodes.into_iter()
-        .find(|(_, node)| node.role() == Role::Button && node.label().is_some_and(|label| label.starts_with(&vad)))
+        .find(|(_, node)| node.role() == Role::Button && node.is_expanded().is_some() && node.label().is_some_and(|label| label.starts_with(&vad)))
         .unwrap().1.label().unwrap().to_owned();
     for _ in 0..10 {
         if let Some(b) = button_bounds(&ctx, &heading)
-            && b.y1 <= 642.0
+            && b.y1 > b.y0
+            && b.y1 < 642.0
             && b.y0 >= 480.0
         {
             break;
@@ -873,7 +875,7 @@ fn other_catalog_buttons_fire_on_first_click_near_viewport_bottom() {
         step(&mut ctx, &mut app, 2);
     }
     let before_fold = button_bounds(&ctx, &heading).expect("group heading visible");
-    assert!(before_fold.y0 >= 12.0 && before_fold.y1 <= 642.0, "group heading bounds: {before_fold:?}");
+    assert!(before_fold.y0 >= 480.0 && before_fold.y1 > before_fold.y0 && before_fold.y1 <= 642.0, "group heading bounds: {before_fold:?}");
     let (gx, gy) = (((before_fold.x0 + before_fold.x1) / 2.0) as f32, ((before_fold.y0 + before_fold.y1) / 2.0) as f32);
     ctx.input.pointer = Some((gx, gy));
     step(&mut ctx, &mut app, 1);
@@ -886,7 +888,7 @@ fn other_catalog_buttons_fire_on_first_click_near_viewport_bottom() {
     let expanded = ctx.accessibility().nodes.into_iter()
         .find(|(_, node)| node.role() == Role::Button && node.label() == Some(heading.as_str()))
         .unwrap().1.is_expanded();
-    assert_eq!(expanded, Some(false), "group must close on first click");
+    assert_eq!(expanded, Some(false), "group must close on first click at {before_fold:?}");
 
     // 2. "Show more" button near the viewport bottom in the paged full catalog fires on first click.
     let mut stage = Stage::new(json!({}));

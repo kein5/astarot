@@ -7,7 +7,7 @@ vrchat_presence:
     checking: "VRChat을 찾는 중…"
     found: "이 PC에서 OSC가 켜진 VRChat을 찾았습니다."
     not_found: "이 PC에서 OSC가 켜진 VRChat을 찾지 못했습니다."
-    not_found_hint: "VRChat을 시작하고 Action Menu에서 Options → OSC를 Enabled로 설정하세요."
+    not_found_hint: "VRChat을 시작하고\nAction Menu에서 Options → OSC를 Enabled로 설정하세요."
     unknown: "대상이 다른 PC이거나 OSC 수신이 시작되지 않아 VRChat을 확인할 수 없습니다."
     osc_query_off: "OSCQuery가 꺼져 있으면 VRChat을 확인할 수 없습니다. 메시지는 계속 전송됩니다."
     sending_off: "VRChat으로 메시지 보내기가 꺼져 있습니다."
@@ -438,7 +438,7 @@ config_page:
             project_link_documents: "원본 VRCT 문서"
             project_link_vrct_github: "원래 VRCT 레지피토리 GitHub"
         summary: "음성 인식 (ASR), 텍스트에서 음성 (TTS), 음성 변환기 (RVC), 채팅 읽기 (OCR) 및 번역 VRChat, 하나의 응용 프로그램에서."
-        fork_notice: "ASTAROT (이전 VRCT-VOX)은 kein5에 의해 개발된 VRCT의 독립적 인 벽돌입니다. 이것은 공식 VRCT 발표가 아닙니다. ASTAROT 문제에 대한 오류를 보고하고, 질문, 요청 및 채팅을 공식 Discord 서버에 가져오고, 원래 VRCT 개발자에게는 아닙니다."
+        fork_notice: "ASTAROT (이전 VRCT-VOX)은 kein5에 의해 개발된 VRCT의 독립적 인 벽돌입니다. 이것은 공식 VRCT 발표가 아닙니다.\n\nASTAROT 문제에 대한 오류를 보고하고, 질문, 요청 및 채팅을 공식 Discord 서버에 가져오고, 원래 VRCT 개발자에게는 아닙니다."
         links:
             repository: "GitHub"
             releases: "릴리스"
@@ -606,7 +606,7 @@ config_page:
         # An input of the realtime captions' own, kept from 0.8 and earlier (#1266 ★3). No page offers the choice now.
         realtime_mic_pointer:
             label: "실시간 캡처 마이크"
-            desc: "PC (speech.cpp)의 음성 인식은 이전 버전의 캡션을 위해 선택한 마이크로 폰에 표시되며 위의 버전이 아닙니다. \"이 페이지의 마이크를 사용하세요.\" 다음에 켜면 위의 마이크에 표시됩니다."
+            desc: "PC (speech.cpp)의 음성 인식은 이전 버전의 캡션을 위해 선택한 마이크로 폰에 표시되며 위의 버전이 아닙니다.\n\"이 페이지의 마이크를 사용하세요.\" 다음에 켜면 위의 마이크에 표시됩니다."
             action: "이 페이지의 마이크를 사용하세요."
             # What speech recognition on your PC listens to now (#1510).
             in_use: "음성 인식 목록: {{device}}"
@@ -615,7 +615,7 @@ config_page:
             unset: "아직 선택한 마이크가 없습니다."
         realtime_speaker_pointer:
             label: "실시간 캡션 듣기"
-            desc: "PC (speech.cpp)의 음성 인식은 이전 버전의 캡션을 위해 선택한 출력에 표시되며 위의 스피커가 아닙니다. \"이 페이지의 스피어를 사용하세요\"는 듣기 끄기입니다. 다음 번에 그것을 켜면 위의 음성자에게 기록됩니다."
+            desc: "PC (speech.cpp)의 음성 인식은 이전 버전의 캡션을 위해 선택한 출력에 표시되며 위의 스피커가 아닙니다.\n\"이 페이지의 스피어를 사용하세요\"는 듣기 끄기입니다.\n다음 번에 그것을 켜면 위의 음성자에게 기록됩니다."
             action: "이 페이지의 스피커를 사용하세요."
             # What speech recognition on your PC listens to now (#1510).
             in_use: "음성 인식 목록: {{device}}"
@@ -629,7 +629,7 @@ config_page:
         label_device: "장치"
         mic_host_device:
             label: "마이크 장치"
-            desc: "언어 인식은 이 마이크, 당신이 사용하는 엔진에 포함됩니다. 이전 버전의 캡션에 대한 다른 마이크를 선택한 경우, PC (speech.cpp)의 음성 인식은 아래의 \"실시간 캡션 마이크\" 아래에서 변경할 때까지 그 마이크에 표시됩니다. 선택한 마이크는 또한 기본 RVC 입력(제어 패널의 음성 변환기 (RVC)에서 시작 RVC 스위치)입니다."
+            desc: "언어 인식은 이 마이크, 당신이 사용하는 엔진에 포함됩니다.\n이전 버전의 캡션에 대한 다른 마이크를 선택한 경우, PC (speech.cpp)의 음성 인식은 아래의 \"실시간 캡션 마이크\" 아래에서 변경할 때까지 그 마이크에 표시됩니다.\n선택한 마이크는 또한 기본 RVC 입력(제어 패널의 음성 변환기 (RVC)에서 시작 RVC 스위치)입니다."
             desc_pipewire: "Linux에서 이 목록은 PipeWire 개의 입력을 보여줍니다. 선택한 마이크는 기본 RVC 입력(제어판의 음성 변환기 (RVC) 스위치에서 시작 RVC)."
             disconnected: "선택한 마이크는 연결되지 않거나 식별할 수 없었습니다. 다시 연결, 다른 마이크를 선택하거나 자동 선택을 끄십시오."
         mic_dynamic_energy_threshold:
@@ -748,11 +748,11 @@ config_page:
 
         google_cloud_auth_key:
             label: "Google Cloud API 키"
-            desc: "Cloud Translation (Basic)을 사용하여 자신의 Google Cloud 프로젝트를 사용합니다. 클라우드 번역 API을 활성화하고 프로젝트에 대한 청구를 할당하고 API 키를 붙여 넣습니다. Google은 당신이 번역하는 캐릭터에 대한 프로젝트를 지불합니다."
+            desc: "Cloud Translation (Basic)을 사용하여 자신의 Google Cloud 프로젝트를 사용합니다.\n클라우드 번역 API을 활성화하고 프로젝트에 대한 청구를 할당하고 API 키를 붙여 넣습니다.\nGoogle은 당신이 번역하는 캐릭터에 대한 프로젝트를 지불합니다."
 
         papago_client_id:
             label: "Papago 고객 ID"
-            desc: "Papago 번역 NAVER 클라우드 플랫폼을 자신의 계정으로 사용합니다. 고객 ID을 먼저, 그 다음에 고객 비밀을 저장합니다. Papago은 한국어, 영어, 일본어, 중국어 및 몇 가지 다른 언어 사이의 번역; 다른 커플은 붕괴를 사용합니다."
+            desc: "Papago 번역 NAVER 클라우드 플랫폼을 자신의 계정으로 사용합니다.\n고객 ID을 먼저, 그 다음에 고객 비밀을 저장합니다.\nPapago은 한국어, 영어, 일본어, 중국어 및 몇 가지 다른 언어 사이의 번역; 다른 커플은 붕괴를 사용합니다."
             errors:
                 invalid: "클라이언트 ID은 최대 256자리, 라인 붕괴 없음입니다. NAVER 클라우드 플랫폼을 보여주는 클라이언트 ID을 붙여 넣으십시오."
         papago_auth_key:
@@ -804,7 +804,7 @@ config_page:
                 invalid: "LM Studio 서버 주소는 http:// 또는 https:// 로 시작해야 합니다. 예시 http://127.0.0.1:1234/v1."
         ollama_url:
             label: "Ollama URL"
-            desc: "내 PC 또는 LAN의 다른 PC에서 실행 중인 Ollama입니다(예시 http://192.168.1.20:11434 또는 http://studio.local:11434). 다른 PC에서는 Ollama가 네트워크 연결을 받도록 설정하세요(OLLAMA_HOST=0.0.0.0)."
+            desc: "내 PC 또는 LAN의 다른 PC에서 실행 중인 Ollama입니다(예시 http://192.168.1.20:11434 또는 http://studio.local:11434).\n다른 PC에서는 Ollama가 네트워크 연결을 받도록 설정하세요(OLLAMA_HOST=0.0.0.0)."
             errors:
                 invalid: "Ollama 주소는 http:// 또는 https:// 로 시작해야 합니다. 예시 http://localhost:11434."
         select_ollama_model:
@@ -813,12 +813,12 @@ config_page:
         section_label_llm_options: "LLM 엔진이 무엇을 요구하는가"
         llm_translation_temperature:
             label: "Temperature"
-            desc: "번역이 얼마나 다양한가. 0 근처에, 같은 문장은 같은 번역을 얻습니다; 더 높은 값은 문장을 다릅니다. 0에서 0.3는 번역을 제공합니다. 왼쪽은 빈, 아무도 보내지 않으며 각 엔진은 자신의 기본을 유지합니다 (0.7 for Gemini). OpenAI의 논리 모델과 같은 온도를 취하지 않는 모델은 하나없이 다시 요청됩니다."
+            desc: "번역이 얼마나 다양한가. 0 근처에, 같은 문장은 같은 번역을 얻습니다; 더 높은 값은 문장을 다릅니다. 0에서 0.3는 번역을 제공합니다.\n왼쪽은 빈, 아무도 보내지 않으며 각 엔진은 자신의 기본을 유지합니다 (0.7 for Gemini).\nOpenAI의 논리 모델과 같은 온도를 취하지 않는 모델은 하나없이 다시 요청됩니다."
             errors:
                 invalid: "온도는 0~2 사이의 수로 소수점 아래 두 자리까지 입력하세요(예시 0.3). 비워 두면 엔진의 기본값을 사용합니다."
         llm_translation_instructions:
             label: "추가 지침"
-            desc: "즉시 LLM 엔진을 추가하면 발송됩니다. 예를 들어, \"상작으로 번역, 명예없이\"또는 \"영어로 VRChat 단어를 유지하세요.\" 1개의 라인, 최대 500자리 엔진은 여전히 번역만 반환합니다. 이 문서는 또한 엔진에 전송됩니다."
+            desc: "즉시 LLM 엔진을 추가하면 발송됩니다.\n예를 들어, \"상작으로 번역, 명예없이\"또는 \"영어로 VRChat 단어를 유지하세요.\" 1개의 라인, 최대 500자리 엔진은 여전히 번역만 반환합니다.\n이 문서는 또한 엔진에 전송됩니다."
             errors:
                 invalid: "추가 지침은 최대 500 문자로 한 줄이며, 이것은 {{count}}입니다. 그것을 짧게 한다."
         chatgpt_plan:
@@ -838,7 +838,7 @@ config_page:
             sign_in_required: "ChatGPT 먼저 등록하세요."
         external_cli:
             title: "외부 CLI (실험)"
-            warning: "실험적인 특성 1 개의 고립 된 CLI 프로세스가 최소한의 환경을 가진 빈 임시 폴더에서 번역 당 실행됩니다. ASTAROT은 절대 CLI 토큰을 읽거나 저장하지 않습니다. 사용하기 전에 각 서비스의 조건을 확인하세요."
+            warning: "실험적인 특성 1 개의 고립 된 CLI 프로세스가 최소한의 환경을 가진 빈 임시 폴더에서 번역 당 실행됩니다.\nASTAROT은 절대 CLI 토큰을 읽거나 저장하지 않습니다.\n사용하기 전에 각 서비스의 조건을 확인하세요."
             own_speech_note: "단지 자신의 음성 (마이크 및 채팅)을 번역합니다. 다른 사람들의 음성과 OCR은 절대 CLI 과정을 시작하지 않습니다."
             consent_label: "실험 기능인 외부 CLI 사용에 동의"
             preset_label: "CLI 사전"
@@ -872,7 +872,7 @@ config_page:
         timing_title: "세그먼트 및 퀴즈"
         mic_record_timeout:
             label: "마이크 입력 기록 시간"
-            desc: "가장 긴 싱글 녹음, 몇 초 안에. 더 긴 음성은 이 길이로 분할되고, 당신이 계속 말하는 동안 조각은 여전히 하나의 메시지가됩니다.0은 한계가 없습니다. 그것은 시간의 문장보다 더 길어질 수 없습니다."
+            desc: "가장 긴 싱글 녹음, 몇 초 안에.\n더 긴 음성은 이 길이로 분할되고, 당신이 계속 말하는 동안 조각은 여전히 하나의 메시지가됩니다.0은 한계가 없습니다.\n그것은 시간의 문장보다 더 길어질 수 없습니다."
         mic_phrase_timeout:
             label: "마이크 입력 문장 timeout"
             desc: "듣기 전에 마지막 음성 후에 얼마나 오래 기다려야 하나의 메시지가 될 것입니다, 초. 짧은 시간은 더 빨리 보내집니다. 더 긴 시간은 하나의 메시지 안에서 짧은 휴식을 유지합니다. 메시지는 15초 음성 후에도 끝납니다."
@@ -882,11 +882,11 @@ config_page:
         # #1622: recognized microphone lines wait in the message box until the user sends them.
         mic_fast_translation:
             label: "마이크 음성을 더 빨리 번역"
-            lead: "번역은 일찍 완료 될 수 있지만, 추가 음성 인식과 번역은 처리 부하를 증가시킵니다. 단어가 바뀌면 새로운 번역을 더 오래 기다릴 수 있습니다."
-            desc: "다음에 Mic 입력이 시작되면 효과가 있습니다. Qwen3-ASR 0.6B 모델, 350 ms의 침묵, M2M100 418M의 CPU 모델이 필요합니다. 이 옵션을 사용하기 위해 라인 확인을 끄십시오."
+            lead: "번역은 일찍 완료 될 수 있지만, 추가 음성 인식과 번역은 처리 부하를 증가시킵니다.\n단어가 바뀌면 새로운 번역을 더 오래 기다릴 수 있습니다."
+            desc: "다음에 Mic 입력이 시작되면 효과가 있습니다.\n• Qwen3-ASR 0.6B 모델, 350 ms의 침묵, M2M100 418M의 CPU 모델이 필요합니다.\n• 이 옵션을 사용하기 위해 라인 확인을 끄십시오."
         mic_confirm_before_send:
             label: "배송하기 전에 인식된 라인을 확인합니다."
-            desc: "마이크로 인식한 내용을 바로 보내지 않고 제어판의 메시지 입력란에 넣습니다. 직접 입력한 글처럼 한 줄씩 보내세요. 보내기 전에는 번역이나 읽기, 전송이 이루어지지 않습니다. 잡음과 단어 필터에 걸린 문장은 입력란에 넣지 않습니다."
+            desc: "마이크로 인식한 내용을 바로 보내지 않고 제어판의 메시지 입력란에 넣습니다.\n직접 입력한 글처럼 한 줄씩 보내세요.\n보내기 전에는 번역이나 읽기, 전송이 이루어지지 않습니다.\n잡음과 단어 필터에 걸린 문장은 입력란에 넣지 않습니다."
         mic_word_filter:
             remove_word: "제거 {{word}}"
             label: "마이크 입력 단어 필터"
@@ -897,7 +897,7 @@ config_page:
             list_empty: "단어는 등록되지 않습니다."
         speaker_record_timeout:
             label: "녹음 시간 녹음"
-            desc: "스피커 오디오의 가장 긴 단일 녹음, 초. 더 긴 음성은 이 길이로 분할되며, 음성이 계속되는 동안 조각은 여전히 하나의 메시지가됩니다.0은 한계가 없습니다. 그것은 시간의 문장보다 더 길어질 수 없습니다."
+            desc: "스피커 오디오의 가장 긴 단일 녹음, 초.\n더 긴 음성은 이 길이로 분할되며, 음성이 계속되는 동안 조각은 여전히 하나의 메시지가됩니다.0은 한계가 없습니다.\n그것은 시간의 문장보다 더 길어질 수 없습니다."
         speaker_phrase_timeout:
             label: "Timeout 문구 듣기"
             desc: "듣기 전에 마지막 음성 후에 얼마나 오래 기다려야 하나의 메시지가 될 것입니다, 초. 더 짧은 시간은 더 빨리 보여줍니다. 더 긴 시간은 하나의 메시지 안에서 짧은 휴식을 유지합니다. 메시지는 15초 음성 후에도 끝납니다."
@@ -906,7 +906,7 @@ config_page:
             desc: "로그에 표시되기 전에 녹음할 수 있는 최대 메시지 수. 더 많이 쌓으면, 가장 오래된 사람들은 표시되지 않고 버려집니다."
         select_transcription_engine:
             label: "음성 인식에 사용되는 번역 엔진"
-            desc: "API 엔진은 아래의 \"API (클라우드 또는 자신의 서버)\" 아래에 API 키를 등록한 후에 선택할 수 있습니다. \"Local (speech.cpp)\"는 PC에서 speech.cpp 서버와의 음성을 인식합니다; 서버는 아래의 \" ASR 서버\" 아래에서 선택되며, 각 입력 모델은 \"Mic 입력 모델\"과 \"듣는 모델\" 아래에서 다운로드되며 모델은 \"모델 및 서버\"에서 다운로드됩니다."
+            desc: "API 엔진은 아래의 \"API (클라우드 또는 자신의 서버)\" 아래에 API 키를 등록한 후에 선택할 수 있습니다.\n\"Local (speech.cpp)\"는 PC에서 speech.cpp 서버와의 음성을 인식합니다; 서버는 아래의 \" ASR 서버\" 아래에서 선택되며, 각 입력 모델은 \"Mic 입력 모델\"과 \"듣는 모델\" 아래에서 다운로드되며 모델은 \"모델 및 서버\"에서 다운로드됩니다."
             # Why an API engine cannot be chosen, its option's hint (#1532).
             needs_key: "아래의 \"API (클라우드 또는 자신의 서버)\" 아래에서 API 키를 등록하여 선택합니다."
             needs_url: "아래 ‘API(클라우드 또는 자체 서버)’에 서버 URL을 입력하면 선택할 수 있습니다."
@@ -949,7 +949,7 @@ config_page:
         whisper_filter:
             title: "Whisper 결과 필터링"
             status: "마이크 입력 {{mic_logprob}} / {{mic_no_speech}} · 듣기 {{speaker_logprob}} / {{speaker_no_speech}}"
-            desc: "사용 Groq Whisper, OpenAI Whisper (whisper-1) 및 사용자 지정 Whisper 서버. 각각의 인식 된 세그먼트는 자신감과 침묵을 위해 점수되며 한계 이외의 세그먼드가 떨어집니다. 다른 엔진은 이러한 설정을 무시합니다."
+            desc: "사용 Groq Whisper, OpenAI Whisper (whisper-1) 및 사용자 지정 Whisper 서버.\n각각의 인식 된 세그먼트는 자신감과 침묵을 위해 점수되며 한계 이외의 세그먼드가 떨어집니다.\n다른 엔진은 이러한 설정을 무시합니다."
             mic_avg_logprob:
                 label: "마이크 입력 최소 신뢰"
                 desc: "이 값 아래의 평균 기록 확률이 있는 세그먼트가 떨어집니다. 0에 더 가까운 것은 더 엄격합니다. 기본 요소는 -0.8입니다."
@@ -1018,7 +1018,7 @@ config_page:
         section_label_desktop_overlay: "데스크톱 포스팅 Overlay"
         desktop_overlay:
             label: "데스크톱에서 캡션을 표시합니다."
-            desc: "다른 창 위의 캡션으로 메시지 로그의 라인을 끌어, 포함 VRChat 헤드셋없이 재생. 자신의 단어 (마이크 또는 인쇄)는 파란색이며 다른 측면 (듣기 또는 채팅 읽기)는 파루색입니다. 다이어리화 모델을 사용하면 듣기 캡션은 각 목소리 (A, B, ...)에 대한 라벨을 가지고 있으며 각 목소리는 자신의 색깔을 가지고 있습니다. 클릭은 아래의 창으로 캡션을 통과합니다. 이동할 때까지, 캡션은 ASTAROT의 주요 창을 지키는 모니터에 나타납니다."
+            desc: "다른 창 위의 캡션으로 메시지 로그의 라인을 끌어, 포함 VRChat 헤드셋없이 재생.\n자신의 단어 (마이크 또는 인쇄)는 파란색이며 다른 측면 (듣기 또는 채팅 읽기)는 파루색입니다.\n다이어리화 모델을 사용하면 듣기 캡션은 각 목소리 (A, B, ...)에 대한 라벨을 가지고 있으며 각 목소리는 자신의 색깔을 가지고 있습니다.\n클릭은 아래의 창으로 캡션을 통과합니다.\n이동할 때까지, 캡션은 ASTAROT의 주요 창을 지키는 모니터에 나타납니다."
         desktop_overlay_position:
             label: "캡처가 나타나는 곳"
             desc: "Ctrl을 잡고 캡션을 끌어 어디서나 옮기십시오. 여기서 한쪽을 선택하면 그들을 다시 움직일 수 있습니다."
@@ -1077,7 +1077,7 @@ config_page:
             desc: "스피커 오디오에서 VRChat의 채팅 상자로 전송된 메시지를 전송합니다."
         vrchat_presence_check:
             label: "PC에 VRChat을 확인하세요."
-            desc: "내 PC에서 OSC를 켠 VRChat을 찾습니다. 찾지 못한 상태에서 보낸 메시지에는 ‘VRChat을 찾지 못함’이 표시됩니다. Discord 통화 등 VRChat 없이 ASTAROT을 사용할 때는 이 옵션을 끄세요. 메시지는 여전히 꺼져있는 동안 보내집니다."
+            desc: "내 PC에서 OSC를 켠 VRChat을 찾습니다.\n찾지 못한 상태에서 보낸 메시지에는 ‘VRChat을 찾지 못함’이 표시됩니다.\nDiscord 통화 등 VRChat 없이 ASTAROT을 사용할 때는 이 옵션을 끄세요.\n메시지는 여전히 꺼져있는 동안 보내집니다."
         message_format_common:
             example_view:
                 legend: "색상 키 보기"
@@ -1140,7 +1140,7 @@ config_page:
         source_language:
             auto: "자동 (일본어, 영어, 중국어 및 라틴어 글쓰기)"
             label: "원문 언어"
-            desc: "'auto'는 일본어, 영어, 중국어 및 라틴어 글쓰기 언어를 하나의 모델로 읽습니다. Hangul, Cyrillic, Thai, Arabic 및 Devanagari는 별도의 모델이 필요하므로 그 스크립트를 선택합니다. 그것을 변경하는 동안 실행 스위치는 다시 시작하지 않고 지나간다. 아랍어 정확도는 현재 낮습니다."
+            desc: "'auto'는 일본어, 영어, 중국어 및 라틴어 글쓰기 언어를 하나의 모델로 읽습니다.\nHangul, Cyrillic, Thai, Arabic 및 Devanagari는 별도의 모델이 필요하므로 그 스크립트를 선택합니다.\n그것을 변경하는 동안 실행 스위치는 다시 시작하지 않고 지나간다.\n아랍어 정확도는 현재 낮습니다."
         poll_interval_ms:
             label: "캡처 간격 (ms)"
             desc: "얼마나 자주 루프는 새로운 프레임을 캡처합니다. 낮은 = 더 반응, 더 높은 CPU/GPU. 숫자 : 750"
@@ -1168,7 +1168,7 @@ config_page:
             vr_desc: "헤드셋의 왼쪽 눈 전망의 비율로 영역을 설정합니다. 그것은 데스크톱 창 영역에서 분리되어 전체 전망으로 시작됩니다."
             vr_reset: "전체 헤드셋 보기 사용하기"
             label: "읽기 영역"
-            desc: "VRChat 창의 일부는 그것의 폭과 높이의 비율로 읽을 수 있습니다. 채팅 버블은 아바타 위에 흐르므로 그들이 나타나는 곳만 덮는 영역이 더 빠르고 세계 텍스트가 덜 떨어집니다. 기본 : 전체 창"
+            desc: "VRChat 창의 일부는 그것의 폭과 높이의 비율로 읽을 수 있습니다.\n채팅 버블은 아바타 위에 흐르므로 그들이 나타나는 곳만 덮는 영역이 더 빠르고 세계 텍스트가 덜 떨어집니다.\n기본 : 전체 창"
             x: "왼쪽 ( % )"
             y: "상위 ( % )"
             width: "넓이 ( % )"
@@ -1179,7 +1179,7 @@ config_page:
             desc: "어두운 패널에 빛나는 텍스트만 유지하세요, 도로 VRChat은 채팅창 버블을 끌고 있습니다. 버블이 사라지면 이것을 끄십시오; 세계의 표지판과 메뉴도 읽을 것입니다."
         detector:
             label: "채팅창 탐지기를 사용하세요 (설치할 때 권장)"
-            desc: "각 채팅 상자를 ASTAROT의 자신의 탐지 모델 (약 19 MB, CPU에서 실행)으로 찾고 독립적으로 읽습니다. 읽기 영역과 채팅창 스타일 필터는 여전히 적용됩니다. 모델이 없으면 대신 읽기 영역 내에서 채팅 상자를 찾을 수 있습니다."
+            desc: "각 채팅 상자를 ASTAROT의 자신의 탐지 모델 (약 19 MB, CPU에서 실행)으로 찾고 독립적으로 읽습니다.\n읽기 영역과 채팅창 스타일 필터는 여전히 적용됩니다.\n모델이 없으면 대신 읽기 영역 내에서 채팅 상자를 찾을 수 있습니다."
             models_title: "탐지기 Chatbox"
             optional: "옵션, 추천"
             status_on: "사용 중: 탐지기는 각 채팅 상자를 찾고, 그 다음에 읽습니다."
@@ -1211,7 +1211,7 @@ config_page:
             capture_unavailable: "창 캡처는 이 세션에서 사용할 수 없습니다. Linux에서 VRChat은 X11/XWayland 창으로 실행해야 합니다 (기본 Proton), 또는 아래의 캡처 목표 아래에 그것의 창을 공유합니다."
         shared_window:
             label: "창문을 공유하세요 (Wayland)"
-            desc: "Wayland에서 직접 실행되는 VRChat 창(예를 들어 gamescope 안에서 실행하거나 Wine의 Wayland 드라이버를 사용하는 경우)은 이름으로 찾을 수 없습니다. 여기서 공유하고 채팅 읽기 대신 공유 창을 읽습니다. 데스크톱은 어떤 창을 공유해야 하는지 물어보고 답을 기억합니다. 공유는 채팅 읽기 (OCR)를 끄거나 ASTAROT를 닫을 때 끝납니다. 채팅 읽기 (OCR)를 다시 켜고 이름으로 VRChat 창이 찾을 수 없을 때, 데스크톱 메모리 창이 다시 공유됩니다."
+            desc: "Wayland에서 직접 실행되는 VRChat 창(예를 들어 gamescope 안에서 실행하거나 Wine의 Wayland 드라이버를 사용하는 경우)은 이름으로 찾을 수 없습니다. 여기서 공유하고 채팅 읽기 대신 공유 창을 읽습니다.\n\n데스크톱은 어떤 창을 공유해야 하는지 물어보고 답을 기억합니다. 공유는 채팅 읽기 (OCR)를 끄거나 ASTAROT를 닫을 때 끝납니다.\n\n채팅 읽기 (OCR)를 다시 켜고 이름으로 VRChat 창이 찾을 수 없을 때, 데스크톱 메모리 창이 다시 공유됩니다."
             share: "창문을 공유하라…"
             stop: "공유 중지"
 
@@ -1275,7 +1275,7 @@ config_page:
         no_thanks: "그것이 내가 의미하는 것이 아닙니다."
         help: "도움을 주시기 바랍니다."
         lead: "하나의 키로 저장한 문장을 보내거나 컨트롤 패널에서, 마치 당신이 그것을 인쇄 한 것처럼."
-        lead_details: "그것은 번역되고, 채팅 상자에 보내고, 메인 스크린에서 보내는 텍스트와 같은 방식으로 목소리로 읽고, 그때 사용하는 스위치와 설정을 통해. VRChat의 채팅 상자는 최대 {{max}} 문자로 표시됩니다. 문장은 최대 {{seconds}} 초의 WAV 파일을 가지고있을 수 있으며, 이 문장은 음성 변환기 (RVC)가없는 대신 음성 문장을 읽을 수 있습니다. 그것은 단지 텍스트에서 음성이 진행되는 동안 연주, 읽기 목소리처럼. 파일이 있고 단어가 없는 문장은 파일을 재생합니다. \"녹음\"은 지금 텍스트에서 음성으로 읽는 문장을 유지하고, 텍스트로부터 음성으로 통과할 때 음성 변수에 의해 변환되며, 녹음하는 동안 아무것도 재생하지 않습니다."
+        lead_details: "그것은 번역되고, 채팅 상자에 보내고, 메인 스크린에서 보내는 텍스트와 같은 방식으로 목소리로 읽고, 그때 사용하는 스위치와 설정을 통해. VRChat의 채팅 상자는 최대 {{max}} 문자로 표시됩니다.\n\n문장은 최대 {{seconds}} 초의 WAV 파일을 가지고있을 수 있으며, 이 문장은 음성 변환기 (RVC)가없는 대신 음성 문장을 읽을 수 있습니다. 그것은 단지 텍스트에서 음성이 진행되는 동안 연주, 읽기 목소리처럼. 파일이 있고 단어가 없는 문장은 파일을 재생합니다.\n\n\"녹음\"은 지금 텍스트에서 음성으로 읽는 문장을 유지하고, 텍스트로부터 음성으로 통과할 때 음성 변수에 의해 변환되며, 녹음하는 동안 아무것도 재생하지 않습니다."
         section_label: "문장과 그 열쇠"
         # Each slot's two rows are named by its number, so each field has a name of its own.
         slot:
@@ -1372,7 +1372,7 @@ config_page:
             talk_ai_conversation:
                 label: "대화 AI"
                 lead: "음성으로 AI에 대화하세요. 시작한 후에 마이크 오디오를 전송합니다."
-                desc: "Talk AI 페이지와 핫키를 추가합니다. 서비스 (OpenAI Realtime, Gemini Live 또는 vLLM-Omni 서버)를 확인하고 각 대화 전에 무엇을 보낼 것인가. 스크린 이미지는 공유하는 동안만 나오고, 수수료는 서비스와 함께 계획에 따라 달라집니다. 이것을 시작하면 기록이나 연결이 시작되지 않습니다."
+                desc: "Talk AI 페이지와 핫키를 추가합니다.\n서비스 (OpenAI Realtime, Gemini Live 또는 vLLM-Omni 서버)를 확인하고 각 대화 전에 무엇을 보낼 것인가.\n스크린 이미지는 공유하는 동안만 나오고, 수수료는 서비스와 함께 계획에 따라 달라집니다.\n이것을 시작하면 기록이나 연결이 시작되지 않습니다."
             talk_ai_codex:
                 label: "Codex 에 대화 AI"
                 lead: "Codex에서 AI 서비스에 대한 추가."
@@ -1385,7 +1385,7 @@ config_page:
             own_voice:
                 label: "단지 내 목소리 (실험)"
                 lead: "목소리가 일치하지 않는 한 리뷰 라인."
-                desc: "이 스위치를 변경하면 Mic 입력이 중지됩니다. 자동 전송은 Haas-ja v1.5 및 GPU 스피커 다이아리화가 필요합니다. 번역 전에 짧고, 조용하고, 불확실하거나, 과장하는 음성을 검토합니다. 캡션만 허용하면 마이크 캡션은 데스크톱에만 나타납니다. 초점은 당신을 따르는 데 도움이되지만 비슷한 목소리가 여전히 혼합 될 수 있으며 조용한 음성이 사라질 수 있습니다. 한 경기는 모든 단어가 것이라는 것을 증명하지 않습니다. 0.72의 경계선은 한 좌석에서 4명만 테스트되었습니다."
+                desc: "이 스위치를 변경하면 Mic 입력이 중지됩니다.\n자동 전송은 Haas-ja v1.5 및 GPU 스피커 다이아리화가 필요합니다.\n번역 전에 짧고, 조용하고, 불확실하거나, 과장하는 음성을 검토합니다.\n캡션만 허용하면 마이크 캡션은 데스크톱에만 나타납니다.\n초점은 당신을 따르는 데 도움이되지만 비슷한 목소리가 여전히 혼합 될 수 있으며 조용한 음성이 사라질 수 있습니다.\n한 경기는 모든 단어가 것이라는 것을 증명하지 않습니다. 0.72의 경계선은 한 좌석에서 4명만 테스트되었습니다."
                 consent: "음성 인식을 중지하세요. 녹음이 시작되면 선택한 마이크에 혼자 10초 동안 말하세요. 녹음은 자동으로 끝납니다. ASTAROT은 PC에만 숫자 192개를 저장하고 녹음은 보관하지 않습니다. 이 숫자로 다른 녹음에서 사용자를 식별할 수 있습니다. 언제든지 삭제할 수 있습니다. 공유 파일에는 포함되지 않지만 폴더 전체를 백업하면 포함될 수 있습니다. 등록하지 않으면 문장을 한 줄씩 확인하세요. Windows에서는 아직 테스트하지 않았습니다."
                 enroll: "나는 동의한다. 내 목소리를 기록하라"
                 starting: "마이크를 열고…"
@@ -1398,7 +1398,7 @@ config_page:
             avatar_parameters:
                 label: "아바타의 매개 변수와 연결"
                 lead: "ASTAROT Avatar Link로 상태를 표시하고 메뉴에서 조작합니다."
-                desc: "Unity에서 아바타에 ASTAROT Avatar Link 프리팹을 추가하고 VRChat에 업로드하세요. OSC로 음성 읽기와 번역 등의 상태를 보냅니다. 메뉴에서 조작하려면 PC에서 VRChat을 실행하고 ASTAROT의 고급 설정에서 OSCQuery를 켜세요."
+                desc: "Unity에서 아바타에 ASTAROT Avatar Link 프리팹을 추가하고 VRChat에 업로드하세요.\nOSC로 음성 읽기와 번역 등의 상태를 보냅니다.\n메뉴에서 조작하려면 PC에서 VRChat을 실행하고 ASTAROT의 고급 설정에서 OSCQuery를 켜세요."
                 state:
                     label: "앱의 상태를 보내기"
                     desc: "텍스트에서 음성까지 듣고 있는지, 번역이 진행되고 있는지, 음성 변환기(RVC)가 실행되고 있는지 여부."
@@ -1453,14 +1453,14 @@ config_page:
             external_cli_translation:
                 label: "외부 CLI 번역"
                 lead: "Codex CLI나 Claude Code로 내 발언을 번역합니다."
-                desc: "PC에 Codex CLI나 Claude Code를 설치하고 로그인한 뒤 번역 설정에서 사용에 동의하세요. 사용자 지정 CLI는 실행 파일 경로를 지정하세요. 내 마이크 입력과 채팅만 번역합니다. 사용 전에 서비스 약관을 확인하세요."
+                desc: "PC에 Codex CLI나 Claude Code를 설치하고 로그인한 뒤 번역 설정에서 사용에 동의하세요.\n사용자 지정 CLI는 실행 파일 경로를 지정하세요.\n내 마이크 입력과 채팅만 번역합니다.\n사용 전에 서비스 약관을 확인하세요."
 
     # The Updater page (#466, #1537): its other texts are under app_update.
     updater:
         # The update channel keeps its own setting (SELECTED_RELEASE_CHANNEL).
         release_channel:
             label: "업데이트 채널"
-            desc: "어떤 버전의 in-app 업데이트를 얻을 수 있습니까? 안정적인 것은 단지 안정적인 출판물만 얻는다; 베타는 베타 출판물도 얻는다. 베타 릴리스는 먼저 새로운 기능을 시도 할 수 있지만 여전히 오류가있을 수 있습니다. Beta에서 Stable로 돌아가면 오래된 버전을 설치하지 않습니다: 다음 안정된 버전이 출시되면 앱 업데이트."
+            desc: "어떤 버전의 in-app 업데이트를 얻을 수 있습니까? 안정적인 것은 단지 안정적인 출판물만 얻는다; 베타는 베타 출판물도 얻는다.\n베타 릴리스는 먼저 새로운 기능을 시도 할 수 있지만 여전히 오류가있을 수 있습니다.\nBeta에서 Stable로 돌아가면 오래된 버전을 설치하지 않습니다: 다음 안정된 버전이 출시되면 앱 업데이트."
             stable: "안정적인 (안정적인 출시만, 기본)"
             beta: "베타 (Beta 또한 출시)"
 
@@ -1472,7 +1472,7 @@ config_page:
         telemetry:
             label: "사용 데이터 보내기"
             lead: "개발자에게 애플리케이션이 시작되었음을 메모하고, 오류의 종류 (그것의 오류 코드)가 발생할 때 메모를 보내십시오."
-            desc: "각각 앱 버전, OS 및 버전, 디스플레이 언어 및 PC의 하드웨어 (CPU, 메모리, GPU 및 드라이버 버전)를 운반합니다. 대화의 텍스트 및 오디오, 마이크와 스피커의 이름, 사용자 이름은 결코 보내지 않습니다. 발송자의 IP 주소와 PC을 다른 사람에게 말하는 모든 것이 보관되지 않습니다. 수신자는 이벤트가 도착했을 때와 그 출신 국가를 기록합니다. 같은 것이 하루에 한 번 보낸다."
+            desc: "각각 앱 버전, OS 및 버전, 디스플레이 언어 및 PC의 하드웨어 (CPU, 메모리, GPU 및 드라이버 버전)를 운반합니다.\n대화의 텍스트 및 오디오, 마이크와 스피커의 이름, 사용자 이름은 결코 보내지 않습니다.\n발송자의 IP 주소와 PC을 다른 사람에게 말하는 모든 것이 보관되지 않습니다.\n수신자는 이벤트가 도착했을 때와 그 출신 국가를 기록합니다.\n같은 것이 하루에 한 번 보낸다."
             unanswered: "너희는 아직 그것을 보내는지 여부를 선택하지 않았고, 아무것도 보내지 않았다. 배송을 시작하기 위해 상자를 확인하세요."
         section_label_gpu_check: "GPU 보고서"
         gpu_check:
@@ -1599,7 +1599,7 @@ config_page:
         section_label_rvc: "음성 변환기 (RVC)"
         rvc_block_ms:
             label: "변환 블록 길이"
-            desc: "마이크는 이 길이의 조각으로 변환됩니다. 짧은 조각은 목소리를 낮추지만, GPU을 유지할 수 없을 때 목소리가 더 쉽게 찢어집니다. 각 음성 모델과 GPU에 대해 한 번 GPU을 자동으로 타이밍하고 가장 짧은 길이를 유지합니다. 자동을 다시 선택하여 다음 번에 변환이 시작되면 GPU이 다시 타이밍되도록 합니다. 기본은 자동으로 이루어집니다. 그것은 다음 번에 변환이 시작되면 적용됩니다."
+            desc: "마이크는 이 길이의 조각으로 변환됩니다.\n짧은 조각은 목소리를 낮추지만, GPU을 유지할 수 없을 때 목소리가 더 쉽게 찢어집니다.\n각 음성 모델과 GPU에 대해 한 번 GPU을 자동으로 타이밍하고 가장 짧은 길이를 유지합니다.\n자동을 다시 선택하여 다음 번에 변환이 시작되면 GPU이 다시 타이밍되도록 합니다.\n기본은 자동으로 이루어집니다.\n그것은 다음 번에 변환이 시작되면 적용됩니다."
             automatic: "자동"
             length: "{{ms}} ms"
         # #1971: safe mode and its limit (#1925).
@@ -1791,7 +1791,7 @@ speech_servers:
     device: "침입 장치"
     # Whether the launch starts the servers the switches would start, before any of them (#1154).
     start_at_launch: "ASR 및 TTS 서버의 사전 시작"
-    start_at_launch_help: "ASTAROT이 시작되면 설정한 기능의 팩트 서버도 시작되므로 시작하는 첫 번째 스위치가 모델을 기다리지 않습니다. 스위치가 움직이지 않는다. 서버는 기능의 스위치가 켜지고 끄면 멈추게 됩니다. 실행하는 동안, 모델과 장치는 변경되지 않습니다. 충전 모델은 메모리와 GPU을 사용하며, 그날 사용하지 않는 기능에도 사용합니다. 다음 발사에 효과가 있습니다."
+    start_at_launch_help: "ASTAROT이 시작되면 설정한 기능의 팩트 서버도 시작되므로 시작하는 첫 번째 스위치가 모델을 기다리지 않습니다.\n스위치가 움직이지 않는다.\n서버는 기능의 스위치가 켜지고 끄면 멈추게 됩니다.\n실행하는 동안, 모델과 장치는 변경되지 않습니다.\n충전 모델은 메모리와 GPU을 사용하며, 그날 사용하지 않는 기능에도 사용합니다.\n다음 발사에 효과가 있습니다."
     auto: "자동"
     cpu: "CPU"
     gpu: "GPU"
@@ -2104,7 +2104,7 @@ voice_ui:
     invalid_rvc_numbers: "Pitch는 -24에서 24까지의 전체가 있어야하며, 회수는 0에서 1까지의 숫자를 혼합하고, CPU은 0에서 64까지의 전체를 묶어야합니다."
     rvc_worker_title: "장치 및 처리"
     rvc_worker_status: "{{device}} · 트레드 {{threads}} · 고속 패스 {{highpass}}"
-    rvc_worker_hint: "시작을 누르면 사용됩니다. 자동으로 작동하는 NVIDIA GPU, DirectML 및 CPU의 첫 번째를 가져 가고, DirectML을 통합 된 GPU만으로 PC에 배치합니다. 선택한 NVIDIA GPU 또는 DirectML을 사용하면 시작이 실패하면 GPU가 사용할 수 없습니다. 0 라인으로, GPU은 1를 사용하고, CPU는 논리적 인 CPU (2에서 6)의 절반을 사용합니다. High-pass 필터가 끄면 목소리가 이전 외부 실행 시간과 동일합니다."
+    rvc_worker_hint: "시작을 누르면 사용됩니다.\n• 자동으로 작동하는 NVIDIA GPU, DirectML 및 CPU의 첫 번째를 가져 가고, DirectML을 통합 된 GPU만으로 PC에 배치합니다.\n• 선택한 NVIDIA GPU 또는 DirectML을 사용하면 시작이 실패하면 GPU가 사용할 수 없습니다. 0 라인으로, GPU은 1를 사용하고, CPU는 논리적 인 CPU (2에서 6)의 절반을 사용합니다.\n• High-pass 필터가 끄면 목소리가 이전 외부 실행 시간과 동일합니다."
     # The row that leads to the block length on the advanced settings page (#1266 R-5).
     rvc_block_ms_pointer: "마이크의 목소리가 이 길이의 블록으로 변환됩니다. 그것을 고급으로 변경합니다."
     rvc_block_ms_action: "변화"
@@ -3258,7 +3258,7 @@ talk_ai:
     section_label: "대화 AI"
     intro: "스크린을 표시하는 동안 음성으로 AI과 대화하세요. 당신이 무엇을보고 있는지 물어보거나 그것이 당신에게 화면을 설명합니다. AI은 외부 서비스; ASTAROT은 대화 모델을 실행하지 않습니다."
     lead: "대화를 시작할 때, 마이크의 목소리가 당신이 대화하는 서비스에 보내집니다. 화면은 공유하기 시작한 후에만 전송됩니다."
-    lead_details: "양쪽은 무언가가 보내기 전에 확인 화면에 동의를 요청합니다. 전송하는 동안, 창문 위에있는 밴드는 그렇게 말합니다. ASTAROT은 대화의 말이나 목소리를 그 기록에 기록하지 않습니다. OpenAI Realtime은 입력하는 API 키의 계좌에 청구됩니다."
+    lead_details: "양쪽은 무언가가 보내기 전에 확인 화면에 동의를 요청합니다.\n전송하는 동안, 창문 위에있는 밴드는 그렇게 말합니다.\nASTAROT은 대화의 말이나 목소리를 그 기록에 기록하지 않습니다.\nOpenAI Realtime은 입력하는 API 키의 계좌에 청구됩니다."
     locked: "대화 중에는 서비스 및 스크린 설정이 변경되지 않습니다. 대화를 끝내고 그들을 바꾸기 위해."
     providers:
         title: "당신이 누구와 이야기하는가"
@@ -3312,7 +3312,7 @@ talk_ai:
     # Gemini Live's model (#1504): ASTAROT names none; the user enters one from Google's list of Live API models.
     gemini_model:
         label: "Gemini Live 모델"
-        desc: "Live API를 지원하는 Gemini 모델의 이름, Google은 그것을 나열합니다 ( \"모델/\"와 함께 또는 없이). Gemini Live은 하나가 입력 될 때까지 시작할 수 없습니다."
+        desc: "Live API를 지원하는 Gemini 모델의 이름, Google은 그것을 나열합니다 ( \"모델/\"와 함께 또는 없이).\nGemini Live은 하나가 입력 될 때까지 시작할 수 없습니다."
         none: "아직 들어오지 않았다"
         errors:
             # Also the core's refusal of the model (talk_ai.rs valid_model).
@@ -3331,7 +3331,7 @@ talk_ai:
             talk_settings_invalid: "서비스에 표시된 음성 이름을 입력하세요. 영문자, 숫자, ‘.’, ‘-’, ‘_’만 공백 없이 64자까지 쓸 수 있습니다. 비워 두면 서비스 자체 음성을 사용합니다."
     instructions:
         label: "지침"
-        desc: "AI이 어떻게 대답해야 하는지에 대한 몇 가지 단어, 예를 들어 \"일본어로 간략히 대답하세요.\"그들은 각 시작마다 서비스에 보내집니다. 최대 1,000 문자 아무에게도 텅 비어 두지 말라."
+        desc: "AI이 어떻게 대답해야 하는지에 대한 몇 가지 단어, 예를 들어 \"일본어로 간략히 대답하세요.\"그들은 각 시작마다 서비스에 보내집니다.\n최대 1,000 문자 아무에게도 텅 비어 두지 말라."
         none: "지시 없음"
         errors:
             too_long: "지침은 최대 1,000 문자이며, 이들은 {{count}}입니다. 그들을 짧게 한다."
@@ -3339,11 +3339,11 @@ talk_ai:
             talk_settings_invalid: "지침은 최대 1,000 문자입니다. 탭 및 기타 컨트롤 캐릭터는 사용할 수 없습니다."
     local_url:
         label: "서버 주소"
-        desc: "/v1 / 실시간 주소 vLLM-Omni 그것은 ws:// 또는 wss://로 시작하고 PC 또는 LAN에 있습니다. Wss://를 사용하면 IP 주소로 작성합니다."
+        desc: "/v1 / 실시간 주소 vLLM-Omni 그것은 ws:// 또는 wss://로 시작하고 PC 또는 LAN에 있습니다.\nWss://를 사용하면 IP 주소로 작성합니다."
     # Whether the user's own server is shown the screen (#388): off until its model is said to take images.
     local_vision:
         label: "이 서버를 화면에 표시"
-        desc: "서버에 있는 모델이 Qwen3-Omni처럼 이미지를 촬영할 때 이것을 켜십시오. 그런 다음 \"스크린 공유\"는 동의 한 후에 매번 화면의 사진을 보낼 수 있습니다."
+        desc: "서버에 있는 모델이 Qwen3-Omni처럼 이미지를 촬영할 때 이것을 켜십시오.\n그런 다음 \"스크린 공유\"는 동의 한 후에 매번 화면의 사진을 보낼 수 있습니다."
     # The AI's avatar (#977): the user's VRM, shown in a corner of the screen during a conversation. Folded.
     avatar:
         title: "AI의 아바타"
@@ -3357,7 +3357,7 @@ talk_ai:
         model:
             choose: "VRM 파일을 선택합니다."
             label: "VRM 파일"
-            desc: "표시할 모델 ( .vrm 파일) ASTAROT은 PC에 있는 파일만 읽고 어디에도 보내지 않습니다. 모델의 사용 약관을 확인하여 사용할 수 있는지 확인하세요."
+            desc: "표시할 모델 ( .vrm 파일) ASTAROT은 PC에 있는 파일만 읽고 어디에도 보내지 않습니다.\n모델의 사용 약관을 확인하여 사용할 수 있는지 확인하세요."
             placeholder: "VRM 파일을 선택하거나 그 경로를 입력하세요."
             none: "선택된 파일이 없습니다."
             not_vrm: "이름이 .vrm로 끝나는 파일을 선택합니다."
@@ -3426,7 +3426,7 @@ talk_ai:
         sends: "마이크 오디오 및 지침은 다음 서비스로 이동합니다."
         failed: "대화를 시작할 수는 없었다. 서비스, 키 및 오디오 장치를 확인합니다."
         label: "대답이 펼쳐지는 곳"
-        desc: "Windows에서 시스템 출력조차도 매번 확인이 필요합니다. 다른 사람들은 대답을 들을 수 있습니다. 스크린 공유는 사용할 수 없으며, 모팅 ASTAROT 또한 침묵 응답."
+        desc: "Windows에서 시스템 출력조차도 매번 확인이 필요합니다.\n다른 사람들은 대답을 들을 수 있습니다.\n스크린 공유는 사용할 수 없으며, 모팅 ASTAROT 또한 침묵 응답."
         headphones: "시스템 출력 (예상)"
         virtual_mic: "가상 마이크 (다른 사람도 들을 수 있습니다)"
         virtual_mic_missing: "가상 마이크으로 재생하려면 텍스트 출력을 음성에 설정합니다."
@@ -3447,7 +3447,7 @@ talk_ai:
     start_chatgpt_plan_rate_limited: "ChatGPT 계획 사용 제한이 달성되었습니다. ChatGPT 사용 설정을 확인하세요. ASTAROT은 자동으로 지불한 API로 전환하지 않습니다."
     codex:
         title: "Codex CLI"
-        desc: "Codex은 ChatGPT 구독을 사용합니다. 지침 및 관련 파일 내용은 OpenAI으로 전송될 수 있습니다. 이 작업은 네트워크 접근 없이 진행됩니다. API 키는 지원되지 않습니다."
+        desc: "Codex은 ChatGPT 구독을 사용합니다.\n지침 및 관련 파일 내용은 OpenAI으로 전송될 수 있습니다.\n이 작업은 네트워크 접근 없이 진행됩니다.\nAPI 키는 지원되지 않습니다."
         copy: "Codex 서명 명령 복사"
         login: "코덱스 로그인을 사용하여 ChatGPT에 로그인하세요. ASTAROT 당신이 시작할 때 계좌를 확인합니다."
         signed_out: "Codex 서명되지 않았다. 코덱스를 터미널에 로그인하고 ChatGPT으로 로그인하세요."
@@ -3462,7 +3462,7 @@ talk_ai:
         screen: "다음 메시지에 단 하나의 이미지가 첨부되며, 확인 후에."
     chatgpt_plan:
         title: "ChatGPT 계획(ChatGPT로 등록)"
-        desc: "API 키 없이 ChatGPT 구독을 사용하세요. 로그인은 브라우저를 열고 토큰은 OS 인증 스토어에만 남아 있습니다. 스크린 이미지는 명확한 행동으로 한 번에 하나의 프레임으로 전송됩니다."
+        desc: "API 키 없이 ChatGPT 구독을 사용하세요.\n로그인은 브라우저를 열고 토큰은 OS 인증 스토어에만 남아 있습니다.\n스크린 이미지는 명확한 행동으로 한 번에 하나의 프레임으로 전송됩니다."
         no_paid_fallback_note: "구독 제한이 도달되면 Talk AI은 중지되며 지불 API 키로 자동으로 전환되지 않습니다."
         consent_label: "대화 AI에서 ChatGPT Plan 사용 허용"
         account_label: "ChatGPT 계정"
@@ -3492,7 +3492,7 @@ talk_ai:
         stop: "공유를 중단하세요 (대화를 시작하세요)"
         source:
             label: "스크린을 보여주기 위해"
-            desc: "VRChat 창과 헤드셋 전망은 채팅 읽기가 그들을 캡처하는 방식으로 캡처됩니다. 전체 모니터는 Windows 및 X11의 주요 모니터입니다. Wayland에서 VRChat 창과 모니터 모두 데스크톱의 스크린 피커에서 선택됩니다."
+            desc: "VRChat 창과 헤드셋 전망은 채팅 읽기가 그들을 캡처하는 방식으로 캡처됩니다.\n전체 모니터는 Windows 및 X11의 주요 모니터입니다.\nWayland에서 VRChat 창과 모니터 모두 데스크톱의 스크린 피커에서 선택됩니다."
             window: "VRChat 창문"
             vr: "헤드셋 보기"
             monitor: "전체 모니터"
@@ -3637,7 +3637,7 @@ talk_ai:
                 talk_settings_invalid: "각 전화 이름은 최대 32자리이며 문자 또는 숫자를 가지고 있습니다. 탭 및 기타 컨트롤 캐릭터는 사용할 수 없습니다."
         instructions:
             label: "상황"
-            desc: "상황과 말하는 방법에 대한 짧은 메모, 예를 들어 \"10 분 동안 떠나십시오. 일본어로 우연히 말하세요.\"프로시는 여기서 쓰여진 것만 말합니다. 최대 1,000 문자"
+            desc: "상황과 말하는 방법에 대한 짧은 메모, 예를 들어 \"10 분 동안 떠나십시오.\n일본어로 우연히 말하세요.\"프로시는 여기서 쓰여진 것만 말합니다.\n최대 1,000 문자"
             errors:
                 too_long: "상황은 1,000 문자까지이며, 이것은 {{count}}입니다. 그것을 짧게 한다."
                 # Also the core's refusal of the note (proxy.rs valid_note).
@@ -3648,7 +3648,7 @@ talk_ai:
             status: "{{service}} · {{model}}"
         backend:
             label: "서비스"
-            desc: "OpenAI은 OpenAI API 키를 \"당신이 누구와 이야기하는가\" 아래에서 사용하고 계좌에 계산됩니다. 현지 서버는 OpenAI 호환되는 서버로, PC 또는 LAN에서 실행하는 서버, 예를 들어 Ollama 또는 LM Studio입니다."
+            desc: "OpenAI은 OpenAI API 키를 \"당신이 누구와 이야기하는가\" 아래에서 사용하고 계좌에 계산됩니다.\n현지 서버는 OpenAI 호환되는 서버로, PC 또는 LAN에서 실행하는 서버, 예를 들어 Ollama 또는 LM Studio입니다."
             openai: "OpenAI ( 클라우드)"
             local: "지역 서버"
         model:
@@ -3660,7 +3660,7 @@ talk_ai:
                 talk_settings_invalid: "Enter 모델의 이름은 서비스가 그것을 목록으로, 예를 들어 \"qwen3:8b\": 최대 128 문자, 숫자 및 \".\", \"-\", \"_\", \":\" 또는 \"/\", 공간이없는."
         local_url:
             label: "지역 서버 주소"
-            desc: "내 PC나 LAN에 있는 서버의 OpenAI 호환 주소입니다. 끝에 /v1을 붙이세요. Ollama: http://127.0.0.1:11434/v1. LM Studio: http://127.0.0.1:1234/v1."
+            desc: "내 PC나 LAN에 있는 서버의 OpenAI 호환 주소입니다.\n끝에 /v1을 붙이세요.\nOllama: http://127.0.0.1:11434/v1.\nLM Studio: http://127.0.0.1:1234/v1."
             errors:
                 # Also the core's refusal of the address, such as one outside the PC and the LAN (proxy.rs valid_local_url).
                 talk_settings_invalid: "내 PC나 LAN에 있는 서버 주소를 http:// 또는 https:// 로 시작하도록 입력하세요. 예시 http://127.0.0.1:11434/v1. 공백과 “?”, “#”, “@”는 사용할 수 없습니다."
@@ -3690,7 +3690,7 @@ talk_ai:
             desc: "각 응답은 또한 VRChat 채팅 상자, 후에 \"[AI 프로키]\"로 이동합니다."
         transcript:
             title: "프로시트 트랜스크립트"
-            desc: "마지막 100 라인은 대화 중에 기억에 남아있을 때까지 그들을 정리하거나 ASTAROT을 중단 할 때까지. 트랜스크립트를 청소하면 이 대화가 끝날 때까지 응답을 위해 최신 메시지를 남깁니다. 그것은 또한 클립보드에 복사본을 남기고 별도의 메시지 기록에 있습니다."
+            desc: "마지막 100 라인은 대화 중에 기억에 남아있을 때까지 그들을 정리하거나 ASTAROT을 중단 할 때까지.\n트랜스크립트를 청소하면 이 대화가 끝날 때까지 응답을 위해 최신 메시지를 남깁니다.\n그것은 또한 클립보드에 복사본을 남기고 별도의 메시지 기록에 있습니다."
             status: "{{count}} 라인 · 조용히 머물러 {{silent}} 번"
             empty: "아직 아무것도 없습니다."
             heard: "듣기"
@@ -4046,7 +4046,7 @@ cpui:
         # The Saved phrases and Experimental features pages in CPUI (no main screen).
         saved_phrases:
             lead: "하나의 핫 키 또는 컨트롤 패널에서 저장 된 문장을 보내는 것과 마찬가지로 메시지를 입력하는 것과 같습니다."
-            lead_details: "번역, 채팅창 출력 및 음성에 대한 텍스트는 현재 스위치 및 설정과 마찬가지로 컨트롤 패널 또는 Quick Chat에서 보내는 메시지와 같습니다. VRChat의 채팅 상자는 최대 {{max}} 문자로 표시됩니다. 문장은 {{seconds}} 초까지의 WAV 파일을 가지고있을 수 있으며, 문장을 목소리로 읽는 대신 음성 변환기 (RVC)가 없으며, 텍스트에서 음성까지 연주됩니다. 단 하나의 파일이있는 문장은 오디오를 혼자 연주합니다. \"레코드\"는 텍스트에서 음성으로 지금 읽는 문장을 저장합니다 (텍스트에서 언어로 변환하면 음성 변환기를 사용합니다)."
+            lead_details: "번역, 채팅창 출력 및 음성에 대한 텍스트는 현재 스위치 및 설정과 마찬가지로 컨트롤 패널 또는 Quick Chat에서 보내는 메시지와 같습니다. VRChat의 채팅 상자는 최대 {{max}} 문자로 표시됩니다.\n\n문장은 {{seconds}} 초까지의 WAV 파일을 가지고있을 수 있으며, 문장을 목소리로 읽는 대신 음성 변환기 (RVC)가 없으며, 텍스트에서 음성까지 연주됩니다. 단 하나의 파일이있는 문장은 오디오를 혼자 연주합니다.\n\n\"레코드\"는 텍스트에서 음성으로 지금 읽는 문장을 저장합니다 (텍스트에서 언어로 변환하면 음성 변환기를 사용합니다)."
         experimental_features:
             saved_phrases_desc: "핫 키를 사용하여 최대 8 문장 설정에 \"구조된 문장\" 페이지를 추가합니다. 쓴 문장은 번역되고, 채팅 상자에 보내고, 인쇄 된 텍스트처럼 큰 소리로 읽거나, 대신 선택한 WAV 파일을 재생합니다."
         # The Advanced settings page (native/ui/src/advanced_page.rs).
@@ -4234,6 +4234,17 @@ cpui:
             lmstudio_url: "LM Studio URL"
             # Whether an API key is saved. The saved key itself is never shown.
             key_saved: "열쇠가 저장되었습니다. 변경하려면 새 키를 붙이고 Enter을 누릅니다."
+            source_model: "모델"
+            source_language: "언어"
+            using_api: "API 사용 중"
+            using_local: "로컬 사용 중"
+            load_badge: "부하 증가"
+            copy_command: "명령 복사"
+            cpu_badge: "CPU 전용"
+            save_key: "Enter로 API 키 저장"
+            configured_count: "{{count}} / {{total}} 설정됨"
+            mic_input: "마이크 입력"
+            listening: "듣기"
             key_help: "키를 붙이고 Enter을 누르면 저장하거나 교체합니다."
             saved_short: "저장된"
             empty_short: "구원받지 못한"
@@ -4279,7 +4290,7 @@ cpui:
             compatible_key_optional_desc: "이 PC 또는 LAN에 서버를 선택할 수 있습니다. 외부 HTTPS 서버가 필요합니다."
             compatible_connection: "연결 체크"
             compatible_model: "서버 모델"
-            plaintext_lan_warning: "이 URL은 암호화없이 LAN에 다른 PC에 오디오 또는 텍스트를 보냅니다. 신뢰할 수 있는 LAN에만 사용하거나 HTTPS을 사용하세요."
+            plaintext_lan_warning: "이 URL은 암호화없이 LAN에 다른 PC에 오디오 또는 텍스트를 보냅니다.\n신뢰할 수 있는 LAN에만 사용하거나 HTTPS을 사용하세요."
             remote_key_not_set: "설정되지 않음 (선택)"
             remote_key_stored: "안전한 저장소에 저장된"
             remote_key_memory: "앱이 닫을 때까지 메모리에 갇혀 있습니다."
@@ -4304,7 +4315,7 @@ cpui:
             external_asr_check: "연결 확인"
             external_asr_connected: "연결된 ({{count}} 모델)"
             external_asr_models_found: "서버에 있는 모델"
-            caption_scope: "마이크 캡션만 사용하면 ASTAROT은 {{model}}에서 {{address}}를 사용하는 별도의 ASTAROT 프로세스로 오디오를 전송할 수 있습니다. 이것은 미키 입력을 중지합니다. 메시지를 보내지 않고 캡션을 다시 시작합니다. 승인은 앱, 서버 주소 또는 모델 변경까지 지속됩니다."
+            caption_scope: "마이크 캡션만 사용하면 ASTAROT은 {{model}}에서 {{address}}를 사용하는 별도의 ASTAROT 프로세스로 오디오를 전송할 수 있습니다.\n\n이것은 미키 입력을 중지합니다. 메시지를 보내지 않고 캡션을 다시 시작합니다.\n\n승인은 앱, 서버 주소 또는 모델 변경까지 지속됩니다."
             caption_allow: "캡처만 허용"
             caption_revoke: "동의를 철회하고 직접 인식 사용"
             caption_unavailable: "별도 프로세스에서 마이크 자막을 처리하려면 자체 서버를 선택하고 http://127.0.0.1:PORT 와 모델 ID를 입력하세요."
@@ -4319,7 +4330,7 @@ cpui:
             language_only: "{{model}}은 {{language}}만을 인식한다. 다른 언어를 듣려면 아래 목록에서 그것을 인식하는 모델을 다운로드합니다."
             setup_needs_vad: "Silero VAD 아직 설정되지 않았습니다. 아래의 \"On your PC (speech.cpp)\" 아래에서 선택하거나 다운로드하세요."
             # Inline note under the input model selectors while Silero VAD is not yet set.
-            vad_missing_note: "Silero VAD 아직 설정되지 않았습니다. 아래의 \"소리 활동 탐지 (VAD)\" 아래에서 다운로드하고 적용하여 지역 음성 인식을 사용합니다."
+            vad_missing_note: "Silero VAD 아직 설정되지 않았습니다.\n아래의 \"소리 활동 탐지 (VAD)\" 아래에서 다운로드하고 적용하여 지역 음성 인식을 사용합니다."
             # In its place while a download the user agreed to brings Silero VAD.
             vad_coming_note: "Silero VAD은 자동으로 설치됩니다."
             # A record timeout longer than the phrase timeout is refused, so it is not sent.

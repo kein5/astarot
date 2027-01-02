@@ -923,6 +923,7 @@ impl TalkAiPage {
             });
             let api_hint = format!("{}\n{}", text::providers::group_help::API, text::fact::DIRECT_CLIENT);
             setting_group_with_hint(ui, theme, &text::providers::group::API.to_string(), Some(&api_hint), |ui| {
+                crate::setting_rows::save_keys_hint(ui, theme, page);
                 self.field(ui, theme, page, edit, OPENAI_KEY, text::key::LABEL, text::key::DESC, "", None);
                 self.field(ui, theme, page, edit, GEMINI_KEY, text::key_gemini::LABEL, text::key_gemini::DESC, "", None);
                 self.field(
@@ -1518,149 +1519,144 @@ impl TalkAiPage {
         urls: &dyn astarot_platform::UrlOpener,
     ) {
         use text::chatgpt_plan as cp;
-        segal_cpui::view!(ui, theme, {
-            <setting_group title={&cp::TITLE.to_string()}>
-                {
-                    segal_cpui::view!(ui, theme, {
-                        <status_readout tone={ReadoutTone::Info} message={&cp::DESC.to_string()} />
-                        <status_readout tone={ReadoutTone::Info} message={&cp::NO_PAID_FALLBACK_NOTE.to_string()} />
-                    });
+        segal_cpui::setting_group_with_hint(ui, theme, &cp::TITLE.to_string(), Some(&cp::DESC.to_string()), |ui| {
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Info} message={&cp::NO_PAID_FALLBACK_NOTE.to_string()} />
+            });
 
-                    let saved_consent = config.read(keys::TALK_AI_CHATGPT_PLAN_CONSENT);
-                    let mut consent = saved_consent;
-                    let consent_disabled = edit.is_none() || self.writes.is_pending(CHATGPT_PLAN_CONSENT);
-                    ui.checkbox(&mut consent, cp::CONSENT_LABEL.to_string()).disabled(consent_disabled);
-                    if consent != saved_consent && !consent_disabled && let Some(link) = edit {
-                        self.writes.send_command(
-                            link,
-                            CHATGPT_PLAN_CONSENT,
-                            CoreCommand::SetTalkAiChatgptPlanConsent(Some(StrictBool(consent))),
-                        );
-                        ui.request_repaint();
-                    }
+            let saved_consent = config.read(keys::TALK_AI_CHATGPT_PLAN_CONSENT);
+            let mut consent = saved_consent;
+            let consent_disabled = edit.is_none() || self.writes.is_pending(CHATGPT_PLAN_CONSENT);
+            ui.checkbox(&mut consent, cp::CONSENT_LABEL.to_string()).disabled(consent_disabled);
+            if consent != saved_consent && !consent_disabled && let Some(link) = edit {
+                self.writes.send_command(
+                    link,
+                    CHATGPT_PLAN_CONSENT,
+                    CoreCommand::SetTalkAiChatgptPlanConsent(Some(StrictBool(consent))),
+                );
+                ui.request_repaint();
+            }
 
-                    let signed_in = self.chatgpt_plan.value["signed_in"] == true;
-                    let has_direct_scope = self.chatgpt_plan.value["has_direct_scope"] == true;
-                    let rate_limited = self.chatgpt_plan.value["rate_limited"] == true;
-                    let account_busy = self.writes.is_pending(CHATGPT_PLAN_ACCOUNT);
+            let signed_in = self.chatgpt_plan.value["signed_in"] == true;
+            let has_direct_scope = self.chatgpt_plan.value["has_direct_scope"] == true;
+            let rate_limited = self.chatgpt_plan.value["rate_limited"] == true;
+            let account_busy = self.writes.is_pending(CHATGPT_PLAN_ACCOUNT);
 
-                    let (tone, state_label) = if rate_limited {
-                        (ReadoutTone::Warning, cp::STATUS_RATE_LIMITED)
-                    } else if signed_in && has_direct_scope {
-                        (ReadoutTone::Active, cp::STATUS_SIGNED_IN)
-                    } else if signed_in {
-                        (ReadoutTone::Warning, cp::STATUS_SCOPE_MISSING)
-                    } else {
-                        (ReadoutTone::Info, cp::STATUS_SIGNED_OUT)
-                    };
-                    segal_cpui::view!(ui, theme, {
-                        <status_readout tone={tone} message={&state_label.to_string()} />
-                    });
-                    if let Some(error) = &self.chatgpt_plan.error {
-                        segal_cpui::view!(ui, theme, {
-                            <status_readout tone={ReadoutTone::Failed} message={error} />
-                        });
-                    }
+            let (tone, state_label) = if rate_limited {
+                (ReadoutTone::Warning, cp::STATUS_RATE_LIMITED)
+            } else if signed_in && has_direct_scope {
+                (ReadoutTone::Active, cp::STATUS_SIGNED_IN)
+            } else if signed_in {
+                (ReadoutTone::Warning, cp::STATUS_SCOPE_MISSING)
+            } else {
+                (ReadoutTone::Info, cp::STATUS_SIGNED_OUT)
+            };
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={tone} message={&state_label.to_string()} />
+            });
+            if let Some(error) = &self.chatgpt_plan.error {
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Failed} message={error} />
+                });
+            }
 
-                    let (mut do_sign_in, mut do_sign_out, mut do_reset_limit) = (false, false, false);
-                    segal_cpui::view!(ui, theme, {
-                        <row class="gap-sm">
-                            {
-                                let sign_in_off = edit.is_none() || account_busy || !saved_consent;
-                                let sign_in_btn = ui.button(cp::SIGN_IN.to_string()).small().outline().disabled(sign_in_off).response();
-                                if !sign_in_off {
-                                    page.tab_stop(&sign_in_btn);
-                                }
-                                do_sign_in = sign_in_btn.clicked() && !sign_in_off;
+            let (mut do_sign_in, mut do_sign_out, mut do_reset_limit) = (false, false, false);
+            segal_cpui::view!(ui, theme, {
+                <row class="gap-sm">
+                    {
+                        let sign_in_off = edit.is_none() || account_busy || !saved_consent;
+                        let sign_in_btn = ui.button(cp::SIGN_IN.to_string()).small().outline().disabled(sign_in_off).response();
+                        if !sign_in_off {
+                            page.tab_stop(&sign_in_btn);
+                        }
+                        do_sign_in = sign_in_btn.clicked() && !sign_in_off;
 
-                                let sign_out_off = edit.is_none() || account_busy || !signed_in;
-                                let sign_out_btn = ui.button(cp::SIGN_OUT.to_string()).small().outline().disabled(sign_out_off).response();
-                                if !sign_out_off {
-                                    page.tab_stop(&sign_out_btn);
-                                }
-                                do_sign_out = sign_out_btn.clicked() && !sign_out_off;
+                        let sign_out_off = edit.is_none() || account_busy || !signed_in;
+                        let sign_out_btn = ui.button(cp::SIGN_OUT.to_string()).small().outline().disabled(sign_out_off).response();
+                        if !sign_out_off {
+                            page.tab_stop(&sign_out_btn);
+                        }
+                        do_sign_out = sign_out_btn.clicked() && !sign_out_off;
 
-                                if rate_limited {
-                                    let reset_off = edit.is_none() || account_busy;
-                                    let reset_btn = ui.button(cp::RESET_LIMIT.to_string()).small().outline().disabled(reset_off).response();
-                                    if !reset_off {
-                                        page.tab_stop(&reset_btn);
-                                    }
-                                    do_reset_limit = reset_btn.clicked() && !reset_off;
-                                }
+                        if rate_limited {
+                            let reset_off = edit.is_none() || account_busy;
+                            let reset_btn = ui.button(cp::RESET_LIMIT.to_string()).small().outline().disabled(reset_off).response();
+                            if !reset_off {
+                                page.tab_stop(&reset_btn);
                             }
-                        </row>
-                    });
-                    let usage_btn = ui.button(cp::USAGE_LINK.to_string()).icon_end(cpui::IconName::ExternalLink).small().outline().response();
-                    page.tab_stop(&usage_btn);
-                    let do_open_usage = usage_btn.clicked();
-                    said_under(ui, theme, None, self.writes.refusal(CHATGPT_PLAN_ACCOUNT));
-
-                    if do_sign_in && let Some(link) = edit {
-                        self.writes.send_command(link, CHATGPT_PLAN_ACCOUNT, CoreCommand::TalkAiChatgptPlanSignIn);
-                        ui.request_repaint();
-                    }
-                    if do_sign_out && let Some(link) = edit {
-                        self.writes.send_command(link, CHATGPT_PLAN_ACCOUNT, CoreCommand::TalkAiChatgptPlanSignOut);
-                        ui.request_repaint();
-                    }
-                    if do_reset_limit && let Some(link) = edit {
-                        self.writes.send_command(link, CHATGPT_PLAN_ACCOUNT, CoreCommand::TalkAiChatgptPlanResetLimit);
-                        ui.request_repaint();
-                    }
-                    if do_open_usage {
-                        // i18n-exempt: external ChatGPT usage settings URL
-                        let url = "https://chatgpt.com/settings/usage";
-                        self.link_failed = urls.open(url).is_err().then(|| url.to_owned());
-                        ui.request_repaint();
-                    }
-                    if let Some(url) = &self.link_failed {
-                        segal_cpui::view!(ui, theme, {
-                            <status_readout tone={ReadoutTone::Failed} message={&astarot_i18n::keys::model_downloads::LINK_ERROR.to_string()} />
-                        });
-                        // i18n-exempt: a URL to copy
-                        segal_cpui::view!(ui, theme, {
-                            <text class="font-mono w-full text-description select-text">{url}</text>
-                        });
-                    }
-
-                    let saved_model = config.read(keys::TALK_AI_CHATGPT_PLAN_MODEL);
-                    let mut options = vec![(String::new(), cp::MODEL_DEFAULT.to_string())];
-                    for item in self.chatgpt_plan.value["models"].as_array().into_iter().flatten() {
-                        if let Some(slug) = item["slug"].as_str().filter(|s| !s.is_empty()) {
-                            let display = item["display_name"].as_str().filter(|s| !s.is_empty()).unwrap_or(slug);
-                            options.push((slug.to_owned(), display.to_owned()));
+                            do_reset_limit = reset_btn.clicked() && !reset_off;
                         }
                     }
-                    if !saved_model.is_empty() && !options.iter().any(|(slug, _)| slug == &saved_model) {
-                        options.push((saved_model.clone(), saved_model.clone()));
-                    }
-                    let model_disabled = edit.is_none() || account_busy || !signed_in || !has_direct_scope || self.writes.is_pending(CHATGPT_PLAN_MODEL);
-                    if let Some(chosen) = choice_row(
-                        ui,
-                        theme,
-                        page,
-                        ChoiceRow {
-                            blocked: None,
-                            id: CHATGPT_PLAN_MODEL,
-                            label: cp::MODEL_LABEL,
-                            description: Some(cp::MODEL_DESC),
-                            value: &saved_model,
-                            options: &options,
-                            disabled: model_disabled,
-                            refusal: self.writes.refusal(CHATGPT_PLAN_MODEL),
-                        },
-                    ) && let Some(link) = edit
-                    {
-                        self.writes.send_command(
-                            link,
-                            CHATGPT_PLAN_MODEL,
-                            CoreCommand::SetTalkAiChatgptPlanModel(Option::<TalkAiModelInput>::from_request(&json!(chosen))),
-                        );
-                        ui.request_repaint();
-                    }
+                </row>
+            });
+            let usage_btn = ui.button(cp::USAGE_LINK.to_string()).icon_end(cpui::IconName::ExternalLink).small().outline().response();
+            page.tab_stop(&usage_btn);
+            let do_open_usage = usage_btn.clicked();
+            said_under(ui, theme, None, self.writes.refusal(CHATGPT_PLAN_ACCOUNT));
+
+            if do_sign_in && let Some(link) = edit {
+                self.writes.send_command(link, CHATGPT_PLAN_ACCOUNT, CoreCommand::TalkAiChatgptPlanSignIn);
+                ui.request_repaint();
+            }
+            if do_sign_out && let Some(link) = edit {
+                self.writes.send_command(link, CHATGPT_PLAN_ACCOUNT, CoreCommand::TalkAiChatgptPlanSignOut);
+                ui.request_repaint();
+            }
+            if do_reset_limit && let Some(link) = edit {
+                self.writes.send_command(link, CHATGPT_PLAN_ACCOUNT, CoreCommand::TalkAiChatgptPlanResetLimit);
+                ui.request_repaint();
+            }
+            if do_open_usage {
+                // i18n-exempt: external ChatGPT usage settings URL
+                let url = "https://chatgpt.com/settings/usage";
+                self.link_failed = urls.open(url).is_err().then(|| url.to_owned());
+                ui.request_repaint();
+            }
+            if let Some(url) = &self.link_failed {
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Failed} message={&astarot_i18n::keys::model_downloads::LINK_ERROR.to_string()} />
+                });
+                // i18n-exempt: a URL to copy
+                segal_cpui::view!(ui, theme, {
+                    <text class="font-mono w-full text-description select-text">{url}</text>
+                });
+            }
+
+            let saved_model = config.read(keys::TALK_AI_CHATGPT_PLAN_MODEL);
+            let mut options = vec![(String::new(), cp::MODEL_DEFAULT.to_string())];
+            for item in self.chatgpt_plan.value["models"].as_array().into_iter().flatten() {
+                if let Some(slug) = item["slug"].as_str().filter(|s| !s.is_empty()) {
+                    let display = item["display_name"].as_str().filter(|s| !s.is_empty()).unwrap_or(slug);
+                    options.push((slug.to_owned(), display.to_owned()));
                 }
-            </setting_group>
+            }
+            if !saved_model.is_empty() && !options.iter().any(|(slug, _)| slug == &saved_model) {
+                options.push((saved_model.clone(), saved_model.clone()));
+            }
+            let model_disabled = edit.is_none() || account_busy || !signed_in || !has_direct_scope || self.writes.is_pending(CHATGPT_PLAN_MODEL);
+            if let Some(chosen) = choice_row(
+                ui,
+                theme,
+                page,
+                ChoiceRow {
+                    blocked: None,
+                    id: CHATGPT_PLAN_MODEL,
+                    label: cp::MODEL_LABEL,
+                    description: Some(cp::MODEL_DESC),
+                    value: &saved_model,
+                    options: &options,
+                    disabled: model_disabled,
+                    refusal: self.writes.refusal(CHATGPT_PLAN_MODEL),
+                },
+            ) && let Some(link) = edit
+            {
+                self.writes.send_command(
+                    link,
+                    CHATGPT_PLAN_MODEL,
+                    CoreCommand::SetTalkAiChatgptPlanModel(Option::<TalkAiModelInput>::from_request(&json!(chosen))),
+                );
+                ui.request_repaint();
+            }
         });
     }
 

@@ -52,7 +52,7 @@ use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::recognition_language;
 use crate::setting_rows::{
     ChoiceRow, Destination, KeyRow, LeadSwitchRow, RemoteSecret, RemoteSecretRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes,
-    choice_row, example_placeholder, found_choice_row, key_row, land, remote_secret_row, said_under,
+    choice_row, example_placeholder, language_choice, service_key_row, land, remote_secret_row, said_under,
     show_plaintext_lan_warning, show_remote_command_hint, slider_row, switch_row, switch_row_with_lead, text_field, working_choice_row,
 };
 use crate::settings_frame::{PageUi, sections};
@@ -321,6 +321,7 @@ pub struct TranscriptionPage {
     pub(crate) vad_comes_from_node: bool,
     /// Which catalog groups under "On your PC (speech.cpp)" are unfolded.
     vad_open: bool,
+    vad_in_use: Option<bool>,
     asr_open: bool,
     diarization_open: bool,
     /// Whether a download of a recognition model ran or had failed in the last frame.
@@ -357,6 +358,7 @@ impl Default for TranscriptionPage {
             // The one VAD model needs no fold to be looked over. The recognition models are many:
             // the page would be long, and Tab would stop at each of them.
             vad_open: true,
+            vad_in_use: None,
             asr_open: false,
             diarization_open: false,
             asr_job: false,
@@ -578,94 +580,109 @@ impl TranscriptionPage {
 
         // Whoever is led to the models finds them listed.
         self.asr_open |= page.arrives_at(rows::DOWNLOADS);
-        page.section(ui, sections::TRANSCRIPTION_LOCAL, |ui, page| {
-            let local_hint = own_text::LOCAL_DESC.to_string();
-            setting_group_with_hint(ui, theme, &tr!(text::speechcpp_section::LABEL).to_string(), Some(&local_hint), |ui| {
-                if engine.as_deref().is_some_and(|engine| engine != LOCAL_ENGINE) {
-                    note(ui, theme, &text::ENGINE_NOT_IN_USE.to_string(), false);
-                }
-                self.show_local_models(ui, theme, page, config, link, ready, now);
-                page.section(ui, sections::TRANSCRIPTION_DOWNLOADS, |ui, page| {
-                    self.downloads.wait_for_list(ui, page, rows::DOWNLOADS, ready);
-                    segal_cpui::view!(ui, theme, {
-                        <col class="w-full gap-xs">
-                            {
-                                describe(ui, theme, &download_text::HELP.to_string());
-                                if let Some(refusal) = self.downloads.refusal() {
-                                    segal_cpui::view!(ui, theme, {
-                                        <status_readout tone={ReadoutTone::Failed} message={&refusal} />
-                                    });
-                                }
-                                self.downloads.bundled_proposal().show_outcome(ui, theme);
-                                self.downloads.use_devices(config);
-                                let mut action = RowAction::default();
-                                if self.downloads.models().is_empty() {
-                                    action.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), None));
-                                } else {
-                                    // A download that starts, also one started elsewhere, shows its row with Cancel.
-                                    let before = std::mem::replace(&mut self.asr_job, self.downloads.has_news_of("asr"));
-                                    self.asr_open |= self.asr_job && !before;
-                                    // Silero VAD sits first so it is always visible without scrolling past the
-                                    // recognition model list; diarization is optional and folded by default.
-                                    action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "vad", &mut self.vad_open));
-                                    action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "asr", &mut self.asr_open));
-                                    action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "diarization", &mut self.diarization_open));
-                                }
-                                self.downloads.register_scroll_anchors(page);
-                                self.pressed = action;
-                            }
-                        </col>
+        let local = engine.as_deref().is_none_or(|id| id == LOCAL_ENGINE);
+        let label = if local { text::speechcpp_section::LABEL.to_string() } else {
+            format!("{} · {}", text::speechcpp_section::LABEL, astarot_i18n::keys::cpui::settings::translation::USING_API)
+        };
+        page.disclose(ui, &[sections::TRANSCRIPTION_LOCAL, sections::TRANSCRIPTION_DOWNLOADS], &label, local || self.downloads.has_news_of("asr") || self.downloads.has_news_of("vad") || self.downloads.has_news_of("diarization"), |ui, page| {
+            page.section(ui, sections::TRANSCRIPTION_LOCAL, |ui, page| {
+                let local_hint = format!("{}\n\n{}", own_text::LOCAL_DESC, download_text::HELP);
+                setting_group_with_hint(ui, theme, &tr!(text::speechcpp_section::LABEL).to_string(), Some(&local_hint), |ui| {
+                    self.server_choice(ui, theme, page, config, link, ready);
+                    let bundled = config.read(keys::REALTIME_ASR_SETTINGS).bundled();
+                    page.disclose(ui, &[sections::TRANSCRIPTION_DOWNLOADS, sections::TRANSCRIPTION_LOCAL], &speech_servers::BUNDLED.to_string(),
+                        bundled || self.downloads.has_news_of("asr") || self.downloads.has_news_of("vad") || self.downloads.has_news_of("diarization"), |ui, page| {
+                        self.show_local_models(ui, theme, page, config, link, ready, now);
+                        page.section(ui, sections::TRANSCRIPTION_DOWNLOADS, |ui, page| {
+                            self.downloads.wait_for_list(ui, page, rows::DOWNLOADS, ready);
+                            segal_cpui::view!(ui, theme, {
+                                <col class="w-full gap-xs">
+                                    {
+                                        if let Some(refusal) = self.downloads.refusal() {
+                                            segal_cpui::view!(ui, theme, {
+                                                <status_readout tone={ReadoutTone::Failed} message={&refusal} />
+                                            });
+                                        }
+                                        self.downloads.bundled_proposal().show_outcome(ui, theme);
+                                        self.downloads.use_devices(config);
+                                        let mut action = RowAction::default();
+                                        if self.downloads.models().is_empty() {
+                                            action.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), None));
+                                        } else {
+                                            // A download that starts, also one started elsewhere, shows its row with Cancel.
+                                            let before = std::mem::replace(&mut self.asr_job, self.downloads.has_news_of("asr"));
+                                            self.asr_open |= self.asr_job && !before;
+                                            let in_use = self.downloads.models().iter().any(|m| m.target == "vad" && self.downloads.status_of(m, Some(config)).is_in_use());
+                                            // Choose a default once. Applying VAD must not move the card
+                                            // under the pointer, or undo a manual expansion.
+                                            if self.vad_in_use.is_none() || (self.vad_in_use == Some(true) && !in_use) {
+                                                self.vad_open = !in_use;
+                                            }
+                                            self.vad_in_use = Some(in_use);
+                                            self.vad_open |= self.downloads.has_news_of("vad");
+                                            action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "vad", &mut self.vad_open));
+                                            action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "asr", &mut self.asr_open));
+                                            action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "diarization", &mut self.diarization_open));
+                                        }
+                                        self.downloads.register_scroll_anchors(page);
+                                        self.pressed = action;
+                                    }
+                                </col>
+                            });
+                        });
                     });
                 });
             });
         });
 
-        page.section(ui, sections::TRANSCRIPTION_API, |ui, page| {
-            let cloud_hint = text::cloud_section::DESC.to_string();
-            setting_group_with_hint(ui, theme, &tr!(text::cloud_section::LABEL).to_string(), Some(&cloud_hint), |ui| {
-                let saved_keys = config.transcription().auth_keys;
-                for service in services() {
-                    let has_key = saved_keys.has(service.engine);
-                    if service.engine == "Custom_Whisper" {
-                        self.show_custom_url(ui, theme, page, config, link, ready);
+        let saved_keys = config.transcription().auth_keys;
+        let configured = services().iter().filter(|s| saved_keys.has(s.engine)).count();
+        let api = crate::setting_rows::api_heading(text::cloud_section::LABEL, configured, services().len());
+        let api = if engine.as_deref() == Some(LOCAL_ENGINE) {
+            format!("{api} · {}", astarot_i18n::keys::cpui::settings::translation::USING_LOCAL)
+        } else { api };
+        page.disclose(ui, &[sections::TRANSCRIPTION_API], &api, engine.as_deref().is_some_and(|id| id != LOCAL_ENGINE), |ui, page| {
+            page.section(ui, sections::TRANSCRIPTION_API, |ui, page| {
+                let cloud_hint = text::cloud_section::DESC.to_string();
+                setting_group_with_hint(ui, theme, &tr!(text::cloud_section::LABEL).to_string(), Some(&cloud_hint), |ui| {
+                    crate::setting_rows::save_keys_hint(ui, theme, page);
+                    for service in services() {
+                        let has_key = saved_keys.has(service.engine);
+                        if service.engine == "Custom_Whisper" {
+                            self.show_custom_url(ui, theme, page, config, link, ready);
+                        }
+                        let description = service.key_description.map(|key| key.to_string());
+                        let pair = if service.key_row == rows::CUSTOM_KEY { self.destination.candidate.clone() } else { None };
+                        // One's own server needs something in the key field even when it checks no
+                        // key, so that field asks for any text and not for an API key.
+                        let key_words = (service.key_row == rows::CUSTOM_KEY).then_some(placeholder_text::CUSTOM_WHISPER_KEY);
+                        let row = KeyRow { id: service.key_row, name: service.key_name, label: service.key_label, description: description.as_deref(), has_key, page_url: service.page, pair_url: pair.as_deref(), placeholder: key_words };
+                        // The key of one's own server waits for a change of its address on its way.
+                        let url_saving = service.key_row == rows::CUSTOM_KEY && self.writes.is_pending(rows::CUSTOM_URL);
+                        let key_waited = self.writes.is_pending(service.key_row);
+                        let action = service_key_row(ui, theme, page, &mut self.texts, &mut self.writes, link, ready && !url_saving, row, true);
+                        self.destination.cancel_escape(&mut self.texts, &mut self.writes, rows::CUSTOM_URL, rows::CUSTOM_KEY);
+                        if action.get_key {
+                            open = service.page;
+                        }
+                        // A request of one's own server sent now: a key sent with an address notes
+                        // that address for its answer; a key sent alone, or a deletion, notes none.
+                        if service.key_row == rows::CUSTOM_KEY && !key_waited && self.writes.is_pending(service.key_row) {
+                            self.destination.paired = action.sent_with;
+                        }
+                        self.show_model(ui, theme, page, config, link, ready, &service, has_key);
                     }
-                    let description = service.key_description.map(|key| key.to_string());
-                    let pair = if service.key_row == rows::CUSTOM_KEY { self.destination.candidate.clone() } else { None };
-                    // One's own server needs something in the key field even when it checks no
-                    // key, so that field asks for any text and not for an API key.
-                    let key_words = (service.key_row == rows::CUSTOM_KEY).then_some(placeholder_text::CUSTOM_WHISPER_KEY);
-                    let row = KeyRow { id: service.key_row, name: service.key_name, label: service.key_label, description: description.as_deref(), has_key, page_url: service.page, pair_url: pair.as_deref(), placeholder: key_words };
-                    // The key of one's own server waits for a change of its address on its way.
-                    let url_saving = service.key_row == rows::CUSTOM_KEY && self.writes.is_pending(rows::CUSTOM_URL);
-                    let key_waited = self.writes.is_pending(service.key_row);
-                    let action = key_row(ui, theme, page, &mut self.texts, &mut self.writes, link, ready && !url_saving, row);
-                    self.destination.cancel_escape(&mut self.texts, &mut self.writes, rows::CUSTOM_URL, rows::CUSTOM_KEY);
-                    if action.get_key {
-                        open = service.page;
-                    }
-                    // A request of one's own server sent now: a key sent with an address notes
-                    // that address for its answer; a key sent alone, or a deletion, notes none.
-                    if service.key_row == rows::CUSTOM_KEY && !key_waited && self.writes.is_pending(service.key_row) {
-                        self.destination.paired = action.sent_with;
-                    }
-                    let blocked = (!has_key).then(|| common_text::CORRECT_AUTH_KEY_REQUIRED.to_string());
-                    self.show_model(ui, theme, page, config, link, ready, &service, blocked);
-                }
+                });
             });
         });
 
         // The thresholds apply only to the Whisper engines' results.
         if engine.as_deref().is_some_and(|engine| WHISPER_ENGINES.contains(&engine)) {
             page.section(ui, sections::TRANSCRIPTION_FILTER, |ui, page| {
-                segal_cpui::view!(ui, theme, {
-                    <setting_group title={&tr!(text::whisper_filter::TITLE).to_string()}>
-                        {
-                            describe(ui, theme, &text::whisper_filter::DESC.to_string());
-                            for threshold in thresholds() {
-                                self.show_threshold(ui, theme, page, config, link, ready, &threshold);
-                            }
-                        }
-                    </setting_group>
+                segal_cpui::setting_group_with_hint(ui, theme, &tr!(text::whisper_filter::TITLE).to_string(), Some(&text::whisper_filter::DESC.to_string()), |ui| {
+                    for threshold in thresholds() {
+                        self.show_threshold(ui, theme, page, config, link, ready, &threshold);
+                    }
                 });
             });
         }
@@ -849,11 +866,12 @@ impl TranscriptionPage {
             // ASR model ID (manual entry)
             {
                 let name = own_text::CAPTION_MODEL.to_string();
+                let hint = (!grant.available).then(|| own_text::CAPTION_UNAVAILABLE.to_string());
                 let placeholder = placeholder_text::CAPTION_MODEL.to_string();
                 let (mut focused, mut submitted) = (false, false);
                 page.row(ui, rows::CAPTION_MODEL, 0.0, |ui, page| {
-                    setting_row_with_focus(ui, theme, &name, None, |ui| {
-                        let spec = TextSpec { blocked: None, range: None, id: rows::CAPTION_MODEL, name: &name, description: None, saved: grant.model.as_str(), placeholder: Some(&placeholder), width: None, disabled: false, pending: self.writes.is_pending(rows::CAPTION_MODEL) };
+                    setting_row_with_focus(ui, theme, &name, hint.as_deref(), |ui| {
+                        let spec = TextSpec { blocked: None, range: None, id: rows::CAPTION_MODEL, name: &name, description: hint.as_deref(), saved: grant.model.as_str(), placeholder: Some(&placeholder), width: None, disabled: false, pending: self.writes.is_pending(rows::CAPTION_MODEL) };
                         (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                         focused
                     });
@@ -864,7 +882,7 @@ impl TranscriptionPage {
                 }
                 pending |= self.writes.is_pending(rows::CAPTION_MODEL) || self.texts.is_changed(rows::CAPTION_MODEL);
             }
-            show_remote_command_hint(ui, theme, "speech serve --host 0.0.0.0 --port 8080 --model <asr.gguf> --vad-model <silero-vad.gguf>");
+            show_remote_command_hint(ui, theme, page, "speech serve --host 0.0.0.0 --port 8080 --model <asr.gguf> --vad-model <silero-vad.gguf>");
         } else if !show_revoke {
             return;
         }
@@ -873,7 +891,9 @@ impl TranscriptionPage {
         } else {
             own_text::CAPTION_UNAVAILABLE.to_string()
         };
-        describe(ui, theme, &description);
+        if grant.available {
+            describe(ui, theme, &description);
+        }
         if show_revoke && !grant.approved {
             note(ui, theme, &astarot_i18n::keys::cpui::realtime::CAPTION_PERMISSION_REQUIRED.to_string(), true);
         }
@@ -896,10 +916,7 @@ impl TranscriptionPage {
         }
     }
 
-    /// The downloaded speech.cpp models chosen for Mic input and Listening, and a note while
-    /// Silero VAD is still unset.
-    #[allow(clippy::too_many_arguments)]
-    fn show_local_models(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, ready: bool, now: Instant) {
+    fn server_choice(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, ready: bool) {
         let realtime = config.get("REALTIME_ASR_SETTINGS");
         let server = realtime["server"].as_str().unwrap_or("external");
         let options = [("bundled", speech_servers::BUNDLED), ("external", speech_servers::EXTERNAL)]
@@ -914,15 +931,42 @@ impl TranscriptionPage {
             disabled: !ready,
             refusal: self.writes.refusal(rows::SERVER),
         };
-        if let Some(chosen) = choice_row(ui, theme, page, row)
-            && let Some(link) = link
-        {
+        let chosen = if !ready || ui.available_width() < 320. * theme.ui_scaling_percent as f32 / 100. {
+            choice_row(ui, theme, page, row)
+        } else {
+            page.row(ui, rows::SERVER, theme.spacing.xsmall, |ui, page| {
+                let hint = crate::resources_page::quiet_line_with_hint(ui, theme, &own_text::SERVER.to_string(), &own_text::SERVER_HELP.to_string());
+                page.tab_stop(&hint);
+                let mut picked = server;
+                let buttons = crate::selection::tabs(ui, theme, &mut picked, own_text::SERVER, Some(own_text::SERVER_HELP),
+                    [("bundled", speech_servers::BUNDLED), ("external", speech_servers::EXTERNAL)]);
+                let selected = &buttons[usize::from(server == "external")];
+                page.reveal_target(ui, rows::SERVER, selected);
+                crate::setting_rows::said_under(ui, theme, None, row.refusal);
+                (picked != server).then(|| picked.to_owned())
+            })
+        };
+        if let Some(chosen) = chosen && let Some(link) = link {
             let change = Option::<RealtimeSettingsChange>::from_request(&json!({ "server": chosen }));
             self.writes.send_command(link, rows::SERVER, CoreCommand::SetRealtimeAsrSettings(change));
         }
         if let Some(link) = link.filter(|_| ready) {
             self.caption_access(ui, theme, page, config, link);
         }
+    }
+
+    fn source_heading(ui: &mut Ui<'_>, theme: &SegalTheme, icon: cpui::IconName, words: Key) {
+        ui.row().items_center().gap(theme.spacing.xsmall).children(|ui| {
+            let side = theme.typography.description;
+            ui.canvas(side, side).paint(|p| p.icon(icon, cpui::Rect::new(0., 0., side, side), theme.palette.secondary_text));
+            ui.text(words.to_string()).text_size(side).text_color(theme.palette.secondary_text);
+        });
+    }
+
+    /// The downloaded speech.cpp models chosen for Mic input and Listening, and a note while
+    /// Silero VAD is still unset.
+    #[allow(clippy::too_many_arguments)]
+    fn show_local_models(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, ready: bool, now: Instant) {
         let speech = config.get("SPEECH_SERVER_SETTINGS");
         let asr = &speech["profiles"]["asr"];
         let mic_path = asr.get("model").and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -954,6 +998,7 @@ impl TranscriptionPage {
         };
         mic_options.extend(downloaded.iter().cloned());
         let mic_disabled = !ready || waiting || servers_busy || downloaded.is_empty();
+        Self::source_heading(ui, theme, cpui::IconName::Mic, astarot_i18n::keys::cpui::settings::translation::MIC_INPUT);
         let mic_row = ChoiceRow {
             blocked: if waiting { None } else if servers_busy { Some(feedback::STOP_AUDIO) } else if downloaded.is_empty() {
                 Some(if self.downloads.models().is_empty() { feedback::NO_MODELS } else { source_models::NONE_ON_PC })
@@ -968,7 +1013,7 @@ impl TranscriptionPage {
         };
         let chosen = working_choice_row(ui, theme, page, mic_row, mic_work.as_ref());
         if let Some(reason) = picks.mic.and_then(|pick| pick.selected_reason(&mic_value)) {
-            describe(ui, theme, &reason);
+            crate::setting_rows::recommendation(ui, theme, page, &reason);
         }
         if let Some(chosen) = chosen
             && downloaded.iter().any(|(id, _)| *id == chosen)
@@ -1028,6 +1073,7 @@ impl TranscriptionPage {
         let listening_busy = link.is_some_and(|link| link.backend().core().listening_model_busy());
         let listening_disabled = !ready || waiting || listening_pending || listening_busy
             || listening_options.len() < 2;
+        Self::source_heading(ui, theme, cpui::IconName::Headphones, astarot_i18n::keys::cpui::settings::translation::LISTENING);
         let listening_row = ChoiceRow {
             blocked: if waiting { None } else if listening_busy || servers_busy { Some(feedback::STOP_AUDIO) } else { None },
             id: rows::LISTENING_MODEL,
@@ -1040,8 +1086,8 @@ impl TranscriptionPage {
         };
         let chosen = page.row(ui, rows::LISTENING_MODEL, theme.spacing.xsmall, |ui, page| {
             let chosen = working_choice_row(ui, theme, page, listening_row, listening_work.as_ref());
-            if let Some(reason) = listening_reason {
-                describe(ui, theme, &reason);
+            if let Some(reason) = listening_reason.filter(|_| !listening_path.is_empty()) {
+                crate::setting_rows::recommendation(ui, theme, page, &reason);
             }
             chosen
         });
@@ -1109,15 +1155,13 @@ impl TranscriptionPage {
         let only = model.and_then(recognition_language::only_language);
         let value = recognition_language::option_of(saved);
         let row = ChoiceRow { blocked: None, id, label, description: Some(description), value, options: &options, disabled: !ready, refusal: self.writes.refusal(id) };
-        let chosen = found_choice_row(ui, theme, page, row);
+        let chosen = language_choice(ui, theme, page, row, only.as_deref().filter(|_| fallback.is_none()));
         let covered = fallback.is_some_and(|other| recognition_language::refusal(other, catalog, &preset, saved).is_none());
         let needs_model = unusable.is_some() && !covered;
         if let Some(unusable) = unusable.filter(|_| !covered) {
             segal_cpui::view!(ui, theme, {
                 <status_readout tone={ReadoutTone::Warning} message={&unusable} />
             });
-        } else if let Some(only) = only.filter(|_| fallback.is_none()) {
-            describe(ui, theme, &only);
         }
         if let Some(chosen) = chosen
             && let Some(link) = link
@@ -1266,7 +1310,7 @@ impl TranscriptionPage {
 
     /// The model of a service, among the ones it lists.
     #[allow(clippy::too_many_arguments)]
-    fn show_model(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, ready: bool, service: &Service, blocked: Option<String>) {
+    fn show_model(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, ready: bool, service: &Service, has_key: bool) {
         let saved = (service.saved)(config).unwrap_or_default();
         let mut options: Vec<(String, String)> = (service.offered)(config).iter().filter_map(Value::as_str).map(|name| (name.to_owned(), name.to_owned())).collect();
         if !saved.is_empty() && !options.iter().any(|(name, _)| *name == saved) {
@@ -1277,15 +1321,9 @@ impl TranscriptionPage {
             options.push((String::new(), state.to_string()));
         }
         let refusal = self.writes.refusal(service.model_row).map(str::to_owned);
-        let disabled = !ready || self.writes.is_pending(service.key_row) || blocked.is_some() || options.iter().all(|(name, _)| name.is_empty());
-        let row = ChoiceRow { blocked: None, id: service.model_row, label: service.model_label, description: None, value: &saved, options: &options, disabled, refusal: refusal.as_deref() };
-        let chosen = page.row(ui, service.model_row, theme.spacing.xsmall, |ui, page| {
-            let chosen = choice_row(ui, theme, page, row);
-            if let Some(blocked) = &blocked {
-                note(ui, theme, blocked, false);
-            }
-            chosen
-        });
+        let disabled = !ready || self.writes.is_pending(service.key_row) || !has_key || options.iter().all(|(name, _)| name.is_empty());
+        let row = ChoiceRow { blocked: None, id: service.model_row, label: service.model_label, description: (!has_key).then_some(common_text::CORRECT_AUTH_KEY_REQUIRED), value: &saved, options: &options, disabled, refusal: refusal.as_deref() };
+        let chosen = choice_row(ui, theme, page, row);
         if let Some(chosen) = chosen.filter(|chosen| !chosen.is_empty())
             && let Some(link) = link
         {

@@ -400,7 +400,11 @@ pub fn switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, wr
 /// switch is described by the sentence, then the details. A press asks the core for the other
 /// value.
 pub fn switch_row_with_lead(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, writes: &mut Writes, link: Option<&CoreLink>, row: LeadSwitchRow<'_>) {
-    let words = SwitchWords::Lead { lead: row.lead.to_string(), details: row.details.to_string() };
+    let words = if row.id == crate::transcription_page::rows::MIC_FAST_TRANSLATION {
+        SwitchWords::Hint(Some(format!("{}\n\n{}", row.lead, row.details)))
+    } else {
+        SwitchWords::Lead { lead: row.lead.to_string(), details: row.details.to_string() }
+    };
     let row = SwitchRow { id: row.id, label: row.label, description: None, on: row.on, name: row.name, blocked: row.blocked };
     page.row(ui, row.id, 0.0, |ui, page| draw_switch_row(ui, theme, page, writes, link, row, words));
 }
@@ -435,6 +439,9 @@ fn draw_switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, w
         focused
     };
     let under = |ui: &mut Ui<'_>| {
+        if row.id == crate::transcription_page::rows::MIC_FAST_TRANSLATION {
+            segal_cpui::status_badge(ui, theme, ReadoutTone::Warning, &astarot_i18n::keys::cpui::settings::translation::LOAD_BADGE.to_string());
+        }
         said_under(ui, theme, row.blocked, refusal.as_deref());
     };
     let interaction = match &words {
@@ -731,6 +738,11 @@ pub fn found_choice_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'
     choice(ui, theme, page, row, Beside::default(), |ui, label, hint| combo_field(ui, label, hint, saved, options, disabled)).0
 }
 
+pub(crate) fn language_choice(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: ChoiceRow<'_, NamedOption<String>>, extra: Option<&str>) -> Option<String> {
+    let (saved, options, disabled) = (row.value, row.options, row.disabled);
+    choice(ui, theme, page, row, Beside { extra, ..Beside::default() }, |ui, label, hint| combo_field(ui, label, hint, saved, options, disabled)).0
+}
+
 /// How long a choice is shown before the core's value follows.
 const FOLLOWS_WITHIN: Duration = Duration::from_secs(1);
 
@@ -778,6 +790,7 @@ pub fn combo_field(ui: &mut Ui<'_>, name: &str, hint: Option<&str>, value: &str,
 /// What a row with a choice has besides the choice.
 #[derive(Default)]
 struct Beside<'a> {
+    extra: Option<&'a str>,
     /// Why it takes no choice for now: work that is under way.
     work: Option<&'a FieldWork>,
     /// The button that reads the choices again.
@@ -849,7 +862,13 @@ fn choice<O>(
     field: impl FnOnce(&mut Ui<'_>, &str, Option<&str>) -> (Response, Option<String>),
 ) -> (Option<String>, bool) {
     let label = row.label.to_string();
-    let description = row.description.map(|key| key.to_string());
+    let mut description = row.description.map(|key| key.to_string());
+    if let Some(extra) = beside.extra {
+        description = Some(match description {
+            Some(hint) => format!("{hint}\n\n{extra}"),
+            None => extra.to_string(),
+        });
+    }
     let (mut save, mut again_pressed) = (None, false);
     let under_way = work_of(row.blocked);
     let blocked = row.blocked.filter(|_| under_way.is_none()).map(|key| key.to_string());
@@ -887,7 +906,15 @@ fn choice<O>(
         if row.id == crate::rvc_page::rows::SOURCE {
             segal_cpui::components::compact_field_row(ui, theme, &label, description.as_deref(), control);
         } else {
-            setting_row_with_focus(ui, theme, &label, description.as_deref(), control);
+            // Keep the full source name on the control for screen readers and search.
+            use crate::transcription_page::rows;
+            use astarot_i18n::keys::cpui::settings::translation as words;
+            let short = match row.id {
+                rows::MIC_MODEL | rows::LISTENING_MODEL => words::SOURCE_MODEL.to_string(),
+                rows::MIC_LANGUAGE | rows::LISTENING_LANGUAGE => words::SOURCE_LANGUAGE.to_string(),
+                _ => label.clone(),
+            };
+            setting_row_with_focus(ui, theme, &short, description.as_deref(), control);
         }
     });
     (save, again_pressed)
@@ -1015,7 +1042,13 @@ impl Texts {
     pub(crate) fn delete_key(&mut self, ui: &mut Ui<'_>, page: &mut PageUi<'_>, id: &'static str, label: &str, words: &str, off: bool) -> (bool, bool) {
         if self.confirming == Some(id) && (off || ui.key_pressed(cpui::Key::Escape)) { self.confirming = None; }
         let mut button = |ui: &mut Ui<'_>, words: &str| {
-            let response = ui.button(words).small().ghost().disabled(off).aria_label(format!("{label}: {words}")).response();
+            let title = format!("{label}: {words}");
+            let button = if self.confirming == Some(id) {
+                ui.button(words)
+            } else {
+                ui.button("").icon(IconName::Trash).icon_only().tooltip(&title)
+            };
+            let response = button.small().ghost().disabled(off).aria_label(title).response();
             if !off { page.tab_stop(&response); }
             response
         };
@@ -1286,7 +1319,7 @@ pub(crate) fn service_key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut Pa
     let refusal = writes.refusal(row.id).map(str::to_owned);
     let (mut focused, mut submitted, mut delete, mut get_key) = (false, false, false, false);
     let mut sent_with = None;
-    let details = if compact { None } else { row.description };
+    let details = row.description;
     setting_row_with_focus(ui, theme, &label, details, |ui| {
         segal_cpui::view!(ui, theme, {
             <col class="w-full gap-xs">
@@ -1305,7 +1338,7 @@ pub(crate) fn service_key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut Pa
                         });
                     }
                     let spec = TextSpec { blocked: None, range: None, id: row.id, name: &label, description: row.description, saved: "", placeholder: Some(&placeholder), width: None, disabled: !ready, pending };
-                    let controls = if compact && ui.available_width() > 260. * theme.ui_scaling_percent as f32 / 100. {
+                    let controls = if compact && texts.confirming != Some(row.id) && ui.available_width() > 260. * theme.ui_scaling_percent as f32 / 100. {
                         ui.row().items_center()
                     } else {
                         ui.column()
@@ -1329,7 +1362,7 @@ pub(crate) fn service_key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut Pa
                             // Short on the button, so that it fits a narrow window; whole for
                             // assistive technology.
                             let said = [label.to_string(), common_text::OPEN_AUTH_KEY_WEBPAGE.to_string()].join(": ");
-                            let button = ui.button(key_text::GET_KEY.to_string()).icon_end(cpui::IconName::ExternalLink).small().ghost().aria_label(&said).row_description(row.description).response();
+                            let button = ui.button("").icon(IconName::ExternalLink).icon_only().small().ghost().tooltip(&said).aria_label(&said).row_description(row.description).response();
                             page.tab_stop(&button);
                             get_key = button.clicked();
                             focused |= button.focused();
@@ -1433,20 +1466,14 @@ pub fn show_plaintext_lan_warning(ui: &mut Ui<'_>, theme: &SegalTheme, url: &str
 }
 
 /// Shows a copyable minimal startup command hint for a remote server on another PC.
-pub fn show_remote_command_hint(ui: &mut Ui<'_>, theme: &SegalTheme, command: &str) {
-    segal_cpui::view!(ui, theme, {
-        <col class="w-full gap-xs">
-            {
-                ui.text(feedback::REMOTE_COMMAND_HINT.to_string())
-                    .w_fill()
-                    .text_size(theme.typography.description)
-                    .text_color(theme.palette.description_text);
-                // i18n-exempt: CLI command to copy onto the remote PC
-                segal_cpui::view!(ui, theme, {
-                    <text class="font-mono w-full text-description select-text">{command}</text>
-                });
-            }
-        </col>
+pub fn show_remote_command_hint(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, command: &str) {
+    let hint = feedback::REMOTE_COMMAND_HINT.to_string();
+    ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+        page.tab_stop(&crate::resources_page::info(ui, theme, &hint, &hint));
+        ui.text(command).mono().truncate().w_fill().text_size(theme.typography.description).selectable();
+        let copy = segal_cpui::copy_button(ui, theme, &astarot_i18n::keys::cpui::settings::translation::COPY_COMMAND.to_string(), command);
+        page.tab_stop(&copy);
+        ui.tooltip(&copy, command);
     });
 }
 
@@ -1602,6 +1629,25 @@ pub fn remote_secret_row(
         ui.request_repaint();
     }
     sent_with
+}
+
+pub(crate) fn api_heading(label: Key, count: usize, total: usize) -> String {
+    let state = tr!(astarot_i18n::keys::cpui::settings::translation::CONFIGURED_COUNT, count = count, total = total);
+    format!("{label} · {state}")
+}
+
+pub(crate) fn save_keys_hint(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>) {
+    use astarot_i18n::keys::cpui::settings::translation as text;
+    let line = crate::resources_page::quiet_line_with_hint(ui, theme, &text::SAVE_KEY.to_string(), &text::KEY_ENTER.to_string());
+    page.tab_stop(&line);
+}
+
+pub(crate) fn recommendation(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, reason: &str) {
+    let label = astarot_i18n::keys::recommended::BADGE.to_string();
+    ui.row().items_center().gap(theme.spacing.xsmall).children(|ui| {
+        segal_cpui::status_badge(ui, theme, ReadoutTone::Active, &label);
+        page.tab_stop(&crate::resources_page::info(ui, theme, &label, reason));
+    });
 }
 
 #[cfg(test)]

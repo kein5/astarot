@@ -644,12 +644,13 @@ impl PluginsPage {
                     segal_cpui::view!(ui, theme, {
                         <col class="w-full">
                             {
-                                let info = crate::resources_page::quiet_line_with_hint(ui, theme, &t::PLUGIN_ADD_SOURCE.to_string(), &t::PLUGIN_MANAGE_DESC.to_string());
+                                let info = crate::resources_page::quiet_line_with_hint(ui, theme, &t::PLUGIN_ADD_SOURCE.to_string(), &format!("{}\n\n{}", t::PLUGIN_MANAGE_DESC, t::PLUGIN_DROP_SHORT));
                                 page.tab_stop(&info);
-                                let hint = if file_hover { t::PLUGIN_DROP_ACTIVE } else { t::PLUGIN_DROP_SHORT };
+                                if file_hover {
                                 segal_cpui::view!(ui, theme, {
-                                    <text class="w-full text-description text-secondary">{hint.to_string()}</text>
+                                    <text class="w-full text-description text-secondary">{t::PLUGIN_DROP_ACTIVE.to_string()}</text>
                                 });
+                                }
                             }
                         </col>
                     });
@@ -990,11 +991,6 @@ impl PluginsPage {
                     segal_cpui::view!(ui, theme, {
                         <col class="w-full gap-sm">
                             {
-                                if checking_official || official_result.is_some() {
-                                    segal_cpui::view!(ui, theme, {
-                                        <text class="w-full text-description">{t::PLUGIN_OFFICIAL_REGISTRY_DESC.to_string()}</text>
-                                    });
-                                }
                                 if official_metadata_expired {
                                     status_readout(
                                         ui,
@@ -1169,10 +1165,6 @@ impl PluginsPage {
                                     </row>
                                 });
                                 if self.catalog_form {
-                                    ui.text(tr!(t::PLUGIN_EXTERNAL_CATALOGS_DESC))
-                                        .w_fill()
-                                        .text_size(theme.typography.description)
-                                        .text_color(theme.palette.description_text);
 
                                     ui.row()
                                         .w_fill()

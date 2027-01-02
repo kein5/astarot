@@ -1229,6 +1229,10 @@ impl SettingsFrame {
                     // The host's scroll area: the page's head comes into view.
                     ui.scroll_into_view(&heading);
                 }
+                if matches!(page, PageId::Translation | PageId::Transcription | PageId::TalkAi) {
+                    let hint = astarot_i18n::keys::cpui::settings::translation::KEY_ENTER.to_string();
+                    crate::resources_page::info(ui, theme, &page.label().to_string(), &hint);
+                }
                 actions(ui);
             });
             notices(ui);
@@ -1617,6 +1621,18 @@ impl<'f> PageUi<'f> {
 
     /// Another fold of the page, titled `title` and told apart by `key`. It starts closed, and
     /// the frame keeps whether it is open. Returns what `body` returns, or `None` while closed.
+    pub(crate) fn disclose(&mut self, ui: &mut Ui<'_>, sections: &[&'static str], title: &str, active: bool, body: impl FnOnce(&mut Ui<'_>, &mut PageUi<'f>)) {
+        let key = sections[0];
+        if active {
+            body(ui, self);
+            return;
+        }
+        if self.reveal.as_ref().is_some_and(|r| r.entry.page == self.id && sections.contains(&r.entry.section) && r.scroll) {
+            self.folds_open.insert((self.id, key));
+        }
+        self.fold(ui, key, title, body);
+    }
+
     pub fn fold<R>(
         &mut self,
         ui: &mut Ui<'_>,

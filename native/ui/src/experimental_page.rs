@@ -485,9 +485,15 @@ impl ExperimentalPage {
     ) -> Option<bool> {
         let label = label.to_string();
         let description = description.to_string();
-        let lead = lead.map(|lead| lead.to_string());
-        // What the feature does stays on screen as one line under its name, and the details are
-        // the hint after that sentence. The switch is described by the sentence, then the details.
+        let mut lead = lead.map(|lead| lead.to_string());
+        let description = if ["saved_phrases", "sound_events", "avatar_parameters"].iter().any(|feature| feature_row_id(feature) == id)
+            && let Some(summary) = lead.take()
+        {
+            format!("{summary}\n\n{description}")
+        } else {
+            description
+        };
+        // Local features put both sentences in the hint. The switch always exposes both.
         let described = match &lead {
             Some(lead) => lead_description(lead, &description),
             None => description.clone(),

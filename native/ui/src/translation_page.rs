@@ -46,7 +46,7 @@ use crate::fetch_flow::review_buttons;
 use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::setting_rows::{
     ChoiceRow, Destination, KeyAction, KeyRow, TextSpec, Texts, Writes, choice_row, example_placeholder,
-    is_local_or_lan_url, key_row, land, said_under, show_plaintext_lan_warning, text_field,
+    is_local_or_lan_url, land, said_under, show_plaintext_lan_warning, text_field,
 };
 use crate::settings_frame::{PageUi, sections};
 
@@ -567,39 +567,33 @@ impl TranslationPage {
     /// Draws the model that translates on this PC and its downloads: the page's first part.
     pub fn show_local(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>) {
         let ready = link.is_some_and(CoreLink::is_ready);
-        page.section(ui, sections::TRANSLATION_LOCAL, |ui, page| {
-            segal_cpui::view!(ui, theme, {
-                <setting_group title={&tr!(text::local_section::LABEL).to_string()}>
-                    {
+        let engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
+        let local = engines.engine(&config.read(keys::SELECTED_TAB_NO)) == crate::language_settings::LOCAL_ENGINE;
+        page.disclose(ui, &[sections::TRANSLATION_LOCAL, sections::TRANSLATION_DOWNLOADS], &text::local_section::LABEL.to_string(), local || self.downloads.has_news_of("translation"), |ui, page| {
+            page.section(ui, sections::TRANSLATION_LOCAL, |ui, page| {
+                segal_cpui::setting_group_with_hint(ui, theme, &tr!(text::local_section::LABEL).to_string(), Some(&format!("{}\n\n{}\n{}", text::local_section::DESC, astarot_i18n::keys::model_catalog::group_help::TRANSLATION, download_text::HELP)), |ui| {
+                    self.show_model(ui, theme, page, config, link, ready);
+                    page.section(ui, sections::TRANSLATION_DOWNLOADS, |ui, page| {
+                        self.downloads.wait_for_list(ui, page, rows::DOWNLOADS, ready);
                         segal_cpui::view!(ui, theme, {
-                            <text class="w-full text-description text-muted">{tr!(text::local_section::DESC)}</text>
-                        });
-                        self.show_model(ui, theme, page, config, link, ready);
-                        page.section(ui, sections::TRANSLATION_DOWNLOADS, |ui, page| {
-                            self.downloads.wait_for_list(ui, page, rows::DOWNLOADS, ready);
-                            segal_cpui::view!(ui, theme, {
-                                <col class="w-full gap-xs">
-                                    {
+                            <col class="w-full gap-xs">
+                                {
+                                    // Nothing is downloaded from here: each row opens its review.
+                                    let ids: Vec<String> = self.downloads.models().iter().filter(|model| model.target == "translation").map(|model| model.id.clone()).collect();
+                                    if let Some(refusal) = self.downloads.refusal() {
                                         segal_cpui::view!(ui, theme, {
-                                            <text class="w-full text-description text-muted">{tr!(download_text::HELP)}</text>
+                                            <status_readout tone={ReadoutTone::Failed} message={&refusal} />
                                         });
-                                        // Nothing is downloaded from here: each row opens its review.
-                                        let ids: Vec<String> = self.downloads.models().iter().filter(|model| model.target == "translation").map(|model| model.id.clone()).collect();
-                                        if let Some(refusal) = self.downloads.refusal() {
-                                            segal_cpui::view!(ui, theme, {
-                                                <status_readout tone={ReadoutTone::Failed} message={&refusal} />
-                                            });
-                                        }
-                                        self.downloads.use_devices(config);
-                                        let pressed = self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), Some(&ids));
-                                        self.downloads.register_scroll_anchors(page);
-                                        self.pressed = pressed;
                                     }
-                                </col>
-                            });
+                                    self.downloads.use_devices(config);
+                                    let pressed = self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), Some(&ids));
+                                    self.downloads.register_scroll_anchors(page);
+                                    self.pressed = pressed;
+                                }
+                            </col>
                         });
-                    }
-                </setting_group>
+                    });
+                });
             });
         });
     }
@@ -681,39 +675,40 @@ impl TranslationPage {
         let ready = link.is_some_and(CoreLink::is_ready);
         let mut open: Option<&'static str> = None;
 
-        page.section(ui, sections::TRANSLATION_API, |ui, page| {
-            segal_cpui::view!(ui, theme, {
-                <setting_group title={&tr!(text::api_section::LABEL).to_string()}>
-                    {
-                        segal_cpui::view!(ui, theme, {
-                            <text class="w-full text-description text-muted">{tr!(text::api_section::DESC)}</text>
-                            <text class="w-full text-description text-muted">{tr!(text::LLM_PRIVACY_LEAD)}</text>
-                            <text class="w-full text-description">{own_text::KEY_HELP.to_string()}</text>
-                        });
-                        let saved_keys = config.read(keys::AUTH_KEYS);
-                        for service in key_services() {
-                            let has_key = saved_keys.has(service.engine);
-                            let description = (service.row == rows::DEEPL_KEY).then(|| tr!(text::deepl_auth_key::DESC, translator = main_page::TRANSLATOR.to_string()).to_string());
-                            let description = description.or_else(|| (service.row == rows::GOOGLE_KEY).then(|| text::google_cloud_auth_key::DESC.to_string()));
-                            if self.key_row(ui, theme, page, link, ready, KeyRow { id: service.row, name: service.name, label: service.label, description: description.as_deref(), has_key, page_url: Some(service.page), pair_url: None, placeholder: None }).get_key {
-                                open = Some(service.page);
-                            }
-                            if service.row == rows::GOOGLE_KEY {
-                                self.show_papago(ui, theme, page, config, link, ready, saved_keys.has("Papago_API"), &mut open);
-                            }
+        segal_cpui::view!(ui, theme, {
+            <text class="w-full text-description text-muted">{tr!(text::LLM_PRIVACY_LEAD)}</text>
+        });
+        let saved_keys = config.read(keys::AUTH_KEYS);
+        let services = key_services();
+        let count = services.iter().filter(|s| saved_keys.has(s.engine)).count() + usize::from(saved_keys.has("Papago_API"));
+        let label = crate::setting_rows::api_heading(text::api_section::LABEL, count, services.len() + 1);
+        let engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
+        let selected = engines.engine(&config.read(keys::SELECTED_TAB_NO));
+        page.disclose(ui, &[sections::TRANSLATION_API], &label, services.iter().any(|s| s.engine == selected) || matches!(selected, "Papago_API" | "ChatGPT_Plan") || config.read(keys::CHATGPT_PLAN_CONSENT), |ui, page| {
+            page.section(ui, sections::TRANSLATION_API, |ui, page| {
+                segal_cpui::setting_group_with_hint(ui, theme, &tr!(text::api_section::LABEL).to_string(), Some(&text::api_section::DESC.to_string()), |ui| {
+                    crate::setting_rows::save_keys_hint(ui, theme, page);
+                    for service in key_services() {
+                        let has_key = saved_keys.has(service.engine);
+                        let description = (service.row == rows::DEEPL_KEY).then(|| tr!(text::deepl_auth_key::DESC, translator = main_page::TRANSLATOR.to_string()).to_string());
+                        let description = description.or_else(|| (service.row == rows::GOOGLE_KEY).then(|| text::google_cloud_auth_key::DESC.to_string()));
+                        if self.key_row(ui, theme, page, link, ready, KeyRow { id: service.row, name: service.name, label: service.label, description: description.as_deref(), has_key, page_url: Some(service.page), pair_url: None, placeholder: None }).get_key {
+                            open = Some(service.page);
                         }
-                        for service in key_services() {
-                            if let Some(model) = &service.model {
-                                let blocked = (!saved_keys.has(service.engine)).then(|| common_text::CORRECT_AUTH_KEY_REQUIRED.to_string());
-                                self.model_row(ui, theme, page, config, link, ready, model, service.row, blocked);
-                            }
+                        if service.row == rows::GOOGLE_KEY {
+                            self.show_papago(ui, theme, page, config, link, ready, saved_keys.has("Papago_API"), &mut open);
                         }
                     }
-                </setting_group>
+                    for service in key_services() {
+                        if let Some(model) = &service.model {
+                            let blocked = (!saved_keys.has(service.engine)).then(|| common_text::CORRECT_AUTH_KEY_REQUIRED.to_string());
+                            self.model_row(ui, theme, page, config, link, ready, model, service.row, blocked);
+                        }
+                    }
+                });
+                self.show_chatgpt_plan(ui, theme, page, config, link, ready, &mut open);
             });
-            self.show_chatgpt_plan(ui, theme, page, config, link, ready, &mut open);
         });
-
         page.section(ui, sections::TRANSLATION_SERVERS, |ui, page| {
             for server in [Server::LmStudio, Server::Ollama] {
                 let title = if server == Server::LmStudio { "LM Studio" } else { "Ollama" };
@@ -735,7 +730,8 @@ impl TranslationPage {
                         // with the address saved before.
                         let url_saving = self.writes.is_pending(rows::COMPATIBLE_URL);
                         let key_waited = self.writes.is_pending(rows::COMPATIBLE_KEY);
-                        let key_desc = own_text::COMPATIBLE_KEY_OPTIONAL_DESC.to_string();
+                        crate::setting_rows::save_keys_hint(ui, theme, page);
+                    let key_desc = own_text::COMPATIBLE_KEY_OPTIONAL_DESC.to_string();
                         let action = self.key_row(ui, theme, page, link, ready && !url_saving, KeyRow { id: rows::COMPATIBLE_KEY, name: "openai_compatible_auth_key", label: own_text::COMPATIBLE_KEY, description: Some(&key_desc), has_key, page_url: None, pair_url: pair.as_deref(), placeholder: None });
                         self.destination.cancel_escape(&mut self.texts, &mut self.writes, rows::COMPATIBLE_URL, rows::COMPATIBLE_KEY);
                         // A request sent now: a key sent with an address notes that address for its
@@ -911,13 +907,9 @@ impl TranslationPage {
         });
     }
 
-    /// A row with an API key ([`key_row`]). Answers what was done.
+    /// A compact service row. Answers what was done.
     fn key_row(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, link: Option<&CoreLink>, ready: bool, row: KeyRow<'_>) -> KeyAction {
-        if row.page_url.is_some() {
-            crate::setting_rows::service_key_row(ui, theme, page, &mut self.texts, &mut self.writes, link, ready, row, true)
-        } else {
-            key_row(ui, theme, page, &mut self.texts, &mut self.writes, link, ready, row)
-        }
+        crate::setting_rows::service_key_row(ui, theme, page, &mut self.texts, &mut self.writes, link, ready, row, true)
     }
 
     /// The model of a service, among the ones it lists.
@@ -941,10 +933,11 @@ impl TranslationPage {
         }
         let refusal = self.writes.refusal(model.row).map(str::to_owned);
         let disabled = !ready || self.writes.is_pending(owner) || blocked.is_some() || options.iter().all(|(name, _)| name.is_empty());
-        let row = ChoiceRow { blocked: None, id: model.row, label: model.label, description: None, value: &saved, options: &options, disabled, refusal: refusal.as_deref() };
+        let needs_key = blocked.is_some() && key_services().iter().any(|service| service.row == owner);
+        let row = ChoiceRow { blocked: None, id: model.row, label: model.label, description: needs_key.then_some(common_text::CORRECT_AUTH_KEY_REQUIRED), value: &saved, options: &options, disabled, refusal: refusal.as_deref() };
         let chosen = page.row(ui, model.row, theme.spacing.xsmall, |ui, page| {
             let chosen = choice_row(ui, theme, page, row);
-            if let Some(blocked) = &blocked {
+            if let Some(blocked) = &blocked && !needs_key {
                 note(ui, theme, blocked, false);
             }
             chosen
@@ -1049,102 +1042,95 @@ impl TranslationPage {
     /// Sign in with ChatGPT (ChatGPT Plan direct translation, own speech only).
     #[allow(clippy::too_many_arguments)]
     fn show_chatgpt_plan(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, ready: bool, open: &mut Option<&'static str>) {
-        segal_cpui::view!(ui, theme, {
-            <setting_group title={&tr!(text::chatgpt_plan::TITLE).to_string()}>
-                {
+        segal_cpui::setting_group_with_hint(ui, theme, &tr!(text::chatgpt_plan::TITLE).to_string(), Some(&text::chatgpt_plan::DESC.to_string()), |ui| {
+            note(ui, theme, &tr!(text::chatgpt_plan::OWN_SPEECH_NOTE).to_string(), false);
+
+            let saved_consent = config.read(keys::CHATGPT_PLAN_CONSENT);
+            let mut consent = saved_consent;
+            let consent_pending = self.writes.is_pending(rows::CHATGPT_PLAN_CONSENT);
+            let consent_disabled = !ready || consent_pending;
+            ui.checkbox(&mut consent, tr!(text::chatgpt_plan::CONSENT_LABEL)).disabled(consent_disabled);
+            if consent != saved_consent && !consent_disabled && let Some(link) = link {
+                self.writes.send_command(
+                    link,
+                    rows::CHATGPT_PLAN_CONSENT,
+                    CoreCommand::SetChatgptPlanConsent(Some(StrictBool(consent))),
+                );
+                ui.request_repaint();
+            }
+
+            let status = self.chatgpt_plan_status.as_ref();
+            let signed_in = status.and_then(|s| s.get("signed_in")).and_then(Value::as_bool).unwrap_or(false);
+            let has_direct_scope = status.and_then(|s| s.get("has_direct_scope")).and_then(Value::as_bool).unwrap_or(false);
+            let rate_limited = status.and_then(|s| s.get("rate_limited")).and_then(Value::as_bool).unwrap_or(false);
+            let account_busy = self.writes.is_pending(rows::CHATGPT_PLAN_ACCOUNT);
+
+            let label = text::chatgpt_plan::ACCOUNT_LABEL.to_string();
+            let (mut do_sign_in, mut do_sign_out, mut do_open_usage) = (false, false, false);
+            page.row(ui, rows::CHATGPT_PLAN_ACCOUNT, theme.spacing.xsmall, |ui, page| {
+                setting_row_with_focus(ui, theme, &label, None, |ui| {
+                    let mut focused = false;
                     segal_cpui::view!(ui, theme, {
-                        <text class="w-full text-description text-muted">{tr!(text::chatgpt_plan::DESC)}</text>
+                        <col class="w-full gap-xs">
+                            {
+                                let (tone, state_text) = if rate_limited {
+                                    (ReadoutTone::Warning, text::chatgpt_plan::STATUS_RATE_LIMITED)
+                                } else if signed_in && has_direct_scope {
+                                    (ReadoutTone::Active, text::chatgpt_plan::STATUS_SIGNED_IN)
+                                } else if signed_in {
+                                    (ReadoutTone::Warning, text::chatgpt_plan::STATUS_SCOPE_MISSING)
+                                } else {
+                                    (ReadoutTone::Info, text::chatgpt_plan::STATUS_SIGNED_OUT)
+                                };
+                                segal_cpui::view!(ui, theme, {
+                                    <status_readout tone={tone} message={&state_text.to_string()} />
+                                    <row class="gap-sm">
+                                        {
+                                            let sign_in_off = !ready || account_busy || !saved_consent;
+                                            let sign_in_btn = ui.button(tr!(text::chatgpt_plan::SIGN_IN)).small().outline().disabled(sign_in_off).response();
+                                            land(ui, page, rows::CHATGPT_PLAN_ACCOUNT, &sign_in_btn, sign_in_off);
+                                            do_sign_in = sign_in_btn.clicked() && !sign_in_off;
+                                            focused |= sign_in_btn.focused();
+
+                                            let sign_out_off = !ready || account_busy || !signed_in;
+                                            let sign_out_btn = ui.button(tr!(text::chatgpt_plan::SIGN_OUT)).small().outline().disabled(sign_out_off).response();
+                                            do_sign_out = sign_out_btn.clicked() && !sign_out_off;
+                                            focused |= sign_out_btn.focused();
+                                        }
+                                    </row>
+                                });
+                                let usage_btn = ui.button(tr!(text::chatgpt_plan::USAGE_LINK)).icon_end(cpui::IconName::ExternalLink).small().outline().response();
+                                do_open_usage = usage_btn.clicked();
+                                focused |= usage_btn.focused();
+                                said_under(ui, theme, None, self.writes.refusal(rows::CHATGPT_PLAN_ACCOUNT));
+                            }
+                        </col>
                     });
-                    note(ui, theme, &tr!(text::chatgpt_plan::OWN_SPEECH_NOTE).to_string(), false);
+                    focused
+                });
+            });
+            if do_sign_in && let Some(link) = link {
+                self.writes.send_command(link, rows::CHATGPT_PLAN_ACCOUNT, CoreCommand::ChatgptPlanSignIn);
+                ui.request_repaint();
+            }
+            if do_sign_out && let Some(link) = link {
+                self.writes.send_command(link, rows::CHATGPT_PLAN_ACCOUNT, CoreCommand::ChatgptPlanSignOut);
+                ui.request_repaint();
+            }
+            if do_open_usage {
+                // i18n-exempt: external ChatGPT usage settings URL
+                *open = Some("https://chatgpt.com/settings/usage");
+            }
 
-                    let saved_consent = config.read(keys::CHATGPT_PLAN_CONSENT);
-                    let mut consent = saved_consent;
-                    let consent_pending = self.writes.is_pending(rows::CHATGPT_PLAN_CONSENT);
-                    let consent_disabled = !ready || consent_pending;
-                    ui.checkbox(&mut consent, tr!(text::chatgpt_plan::CONSENT_LABEL)).disabled(consent_disabled);
-                    if consent != saved_consent && !consent_disabled && let Some(link) = link {
-                        self.writes.send_command(
-                            link,
-                            rows::CHATGPT_PLAN_CONSENT,
-                            CoreCommand::SetChatgptPlanConsent(Some(StrictBool(consent))),
-                        );
-                        ui.request_repaint();
-                    }
-
-                    let status = self.chatgpt_plan_status.as_ref();
-                    let signed_in = status.and_then(|s| s.get("signed_in")).and_then(Value::as_bool).unwrap_or(false);
-                    let has_direct_scope = status.and_then(|s| s.get("has_direct_scope")).and_then(Value::as_bool).unwrap_or(false);
-                    let rate_limited = status.and_then(|s| s.get("rate_limited")).and_then(Value::as_bool).unwrap_or(false);
-                    let account_busy = self.writes.is_pending(rows::CHATGPT_PLAN_ACCOUNT);
-
-                    let label = text::chatgpt_plan::ACCOUNT_LABEL.to_string();
-                    let (mut do_sign_in, mut do_sign_out, mut do_open_usage) = (false, false, false);
-                    page.row(ui, rows::CHATGPT_PLAN_ACCOUNT, theme.spacing.xsmall, |ui, page| {
-                        setting_row_with_focus(ui, theme, &label, None, |ui| {
-                            let mut focused = false;
-                            segal_cpui::view!(ui, theme, {
-                                <col class="w-full gap-xs">
-                                    {
-                                        let (tone, state_text) = if rate_limited {
-                                            (ReadoutTone::Warning, text::chatgpt_plan::STATUS_RATE_LIMITED)
-                                        } else if signed_in && has_direct_scope {
-                                            (ReadoutTone::Active, text::chatgpt_plan::STATUS_SIGNED_IN)
-                                        } else if signed_in {
-                                            (ReadoutTone::Warning, text::chatgpt_plan::STATUS_SCOPE_MISSING)
-                                        } else {
-                                            (ReadoutTone::Info, text::chatgpt_plan::STATUS_SIGNED_OUT)
-                                        };
-                                        segal_cpui::view!(ui, theme, {
-                                            <status_readout tone={tone} message={&state_text.to_string()} />
-                                            <row class="gap-sm">
-                                                {
-                                                    let sign_in_off = !ready || account_busy || !saved_consent;
-                                                    let sign_in_btn = ui.button(tr!(text::chatgpt_plan::SIGN_IN)).small().outline().disabled(sign_in_off).response();
-                                                    land(ui, page, rows::CHATGPT_PLAN_ACCOUNT, &sign_in_btn, sign_in_off);
-                                                    do_sign_in = sign_in_btn.clicked() && !sign_in_off;
-                                                    focused |= sign_in_btn.focused();
-
-                                                    let sign_out_off = !ready || account_busy || !signed_in;
-                                                    let sign_out_btn = ui.button(tr!(text::chatgpt_plan::SIGN_OUT)).small().outline().disabled(sign_out_off).response();
-                                                    do_sign_out = sign_out_btn.clicked() && !sign_out_off;
-                                                    focused |= sign_out_btn.focused();
-                                                }
-                                            </row>
-                                        });
-                                        let usage_btn = ui.button(tr!(text::chatgpt_plan::USAGE_LINK)).icon_end(cpui::IconName::ExternalLink).small().outline().response();
-                                        do_open_usage = usage_btn.clicked();
-                                        focused |= usage_btn.focused();
-                                        said_under(ui, theme, None, self.writes.refusal(rows::CHATGPT_PLAN_ACCOUNT));
-                                    }
-                                </col>
-                            });
-                            focused
-                        });
-                    });
-                    if do_sign_in && let Some(link) = link {
-                        self.writes.send_command(link, rows::CHATGPT_PLAN_ACCOUNT, CoreCommand::ChatgptPlanSignIn);
-                        ui.request_repaint();
-                    }
-                    if do_sign_out && let Some(link) = link {
-                        self.writes.send_command(link, rows::CHATGPT_PLAN_ACCOUNT, CoreCommand::ChatgptPlanSignOut);
-                        ui.request_repaint();
-                    }
-                    if do_open_usage {
-                        // i18n-exempt: external ChatGPT usage settings URL
-                        *open = Some("https://chatgpt.com/settings/usage");
-                    }
-
-                    let model = ModelChoice {
-                        row: rows::CHATGPT_PLAN_MODEL,
-                        target: ModelTarget::ChatgptPlan,
-                        label: text::chatgpt_plan::MODEL_LABEL,
-                        saved: |config| config.translation().chatgpt_plan_model,
-                        offered: |config| config.read(keys::SELECTABLE_CHATGPT_PLAN_MODEL_LIST),
-                    };
-                    let blocked = (!signed_in || !has_direct_scope).then(|| text::chatgpt_plan::SIGN_IN_REQUIRED.to_string());
-                    self.model_row(ui, theme, page, config, link, ready, &model, rows::CHATGPT_PLAN_ACCOUNT, blocked);
-                }
-            </setting_group>
+            let model = ModelChoice {
+                row: rows::CHATGPT_PLAN_MODEL,
+                target: ModelTarget::ChatgptPlan,
+                label: text::chatgpt_plan::MODEL_LABEL,
+                saved: |config| config.translation().chatgpt_plan_model,
+                offered: |config| config.read(keys::SELECTABLE_CHATGPT_PLAN_MODEL_LIST),
+            };
+            let blocked = (!signed_in || !has_direct_scope).then(|| text::chatgpt_plan::SIGN_IN_REQUIRED.to_string());
+            self.model_row(ui, theme, page, config, link, ready, &model, rows::CHATGPT_PLAN_ACCOUNT, blocked);
         });
     }
 
