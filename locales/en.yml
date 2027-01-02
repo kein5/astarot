@@ -4921,6 +4921,7 @@ node_graph:
         checklist: "Review setup"
         close_setup: "Dismiss setup card"
         show_setup: "Show setup card"
+        models: "Models"
         catalog: "Model catalog"
         report: "Stop results"
         plugin_actions: "Plugin actions"

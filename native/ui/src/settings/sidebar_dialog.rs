@@ -11,6 +11,7 @@ pub(crate) const SIDEBAR_DIALOG: &str = "sidebar-panel";
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum SidebarDialog {
     Settings,
+    Models,
     Resources,
     Hotkeys,
 }
@@ -19,7 +20,7 @@ impl SidebarDialog {
     pub(super) fn size(self, width: f32, height: f32, scale: f32) -> (f32, f32) {
         let (max_width, max_height) = match self {
             Self::Settings => (1000., 800.),
-            Self::Resources => (820., 760.),
+            Self::Models | Self::Resources => (820., 760.),
             Self::Hotkeys => (640., 680.),
         };
         let margin = if width < 900. || height < 700. { 16. } else { 48. };
@@ -36,6 +37,7 @@ pub(super) fn show_sidebar_dialog(
 ) {
     let title = match dialog {
         SidebarDialog::Settings => sidebar::SETTINGS,
+        SidebarDialog::Models => sidebar::MODELS,
         SidebarDialog::Resources => sidebar::RESOURCES,
         SidebarDialog::Hotkeys => PageId::Hotkeys.label(),
     };

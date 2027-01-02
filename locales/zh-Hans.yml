@@ -4896,6 +4896,7 @@ node_graph:
         checklist: "评论设置"
         close_setup: "Dismiss 设置卡"
         show_setup: "显示设置卡"
+        models: "模型"
         catalog: "模型目录"
         report: "停止结果"
         plugin_actions: "Plugin 活动"

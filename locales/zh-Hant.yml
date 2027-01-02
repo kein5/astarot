@@ -4896,6 +4896,7 @@ node_graph:
         checklist: "評論設定"
         close_setup: "Dismiss 設定卡"
         show_setup: "顯示設定卡"
+        models: "模型"
         catalog: "模型目錄"
         report: "停止結果"
         plugin_actions: "Plugin 活動"

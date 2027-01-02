@@ -228,8 +228,9 @@ pub enum NodeGraphAction {
     UndoDelete,
     StartWorkflow(u64, Box<Project>, Option<(Box<StartPrompt>, StartChoice)>),
     OpenCommonSettings(Option<PageId>),
-    /// The three dialogs opened by the sidebar.
+    /// The dialogs opened by the sidebar.
     OpenSettings(Option<PageId>),
+    OpenModelDialog,
     OpenResourceDialog,
     OpenHotkeyList,
     /// The leave guard allowed the navigation and its target was found.
