@@ -43,7 +43,7 @@ pub(super) fn show_sidebar_dialog(
     let pad = theme.spacing.medium;
     ui.dialog(SIDEBAR_DIALOG).title(title.to_string())
         .panel(|style| theme.panel_background(style).w(width).h(height).p(pad)
-            .gap(theme.spacing.medium).bg(theme.palette.canvas)
+            .gap(theme.spacing.small).bg(theme.palette.canvas)
             .rounded(theme.radii.group).border(1., theme.palette.border))
         .children(|ui| {
             ui.column().absolute().top(pad * 0.5).right(pad).children(|ui| {

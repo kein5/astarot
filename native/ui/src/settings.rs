@@ -2441,55 +2441,89 @@ impl App for SettingsApp {
         self.frame = frame;
         if let (Some(dialog), Some(size)) = (sidebar_dialog, panel_size) {
             if !settings_dialog {
-                show_sidebar_dialog(ui, &theme, dialog, size, |ui| {
-                    let mut open_hotkeys_settings = false;
-                    if dialog == SidebarDialog::Hotkeys {
-                        open_hotkeys_settings = self.hotkeys_page.show_list_toolbar(ui, &theme, &self.config, self.platform.hotkeys.as_ref());
+                // Staged Escape for the Models modal: IME preedit -> popover -> search query -> modal.
+                if dialog == SidebarDialog::Models
+                    && !self.downloads.dialog_open(ui)
+                    && !self.downloads.popover_open()
+                {
+                    if !ui.input().preedit.is_empty() {
+                        // Consume Escape while an IME composition is active so CPUI's dialog
+                        // does not dismiss the Models modal or clear the search query.
+                        let _ = ui.take_key(cpui::Key::Escape);
+                    } else if self.downloads.has_active_search_query()
+                        && ui.take_key(cpui::Key::Escape)
+                    {
+                        self.downloads.clear_search_query();
+                        ui.request_repaint();
                     }
-                    ui.stack().fill().children(|ui| {
-                        let ((_, rows), area) = ui.scroll().fill().children_with_response(|ui| {
-                            ui.column().w_fill().gap(theme.spacing.medium).children_with_response(|ui| match dialog {
-                                SidebarDialog::Models => {
-                                    if self.show_model_catalog(ui, &theme, &mut |_| {}) {
-                                        let step = NodeGraphAction::OpenSettings(Some(PageId::Transcription));
-                                        if self.node_graph.may_leave(step.clone()) {
-                                            graph_actions.push(step);
-                                        } else {
-                                            ui.close_dialog(SIDEBAR_DIALOG);
-                                        }
-                                    }
-                                }
-                                SidebarDialog::Resources => {
-                                    // A link can leave an edited workflow. Ask the same question as the
-                                    // corresponding link in the graph before handing it to the host.
-                                    let mut links = Vec::new();
-                                    let panel = NodeGraphContext { width: size.0, height: size.1, ..workspace_cx };
-                                    self.node_graph.resource_cards(ui, &panel, false, &mut links);
-                                    for link in links {
-                                        if matches!(link, NodeGraphAction::OpenModelDialog) || self.node_graph.may_leave(link.clone()) {
-                                            graph_actions.push(link);
-                                        } else {
-                                            ui.close_dialog(SIDEBAR_DIALOG);
-                                        }
-                                    }
-                                }
-                                SidebarDialog::Hotkeys => {
-                                    self.hotkeys_page.show_list_body(ui, &theme, &self.config, self.platform.hotkeys.as_ref());
-                                }
-                                SidebarDialog::Settings => unreachable!(),
-                            })
+                }
+                if dialog == SidebarDialog::Models {
+                    let narrow = size.0 < 680.0 * scale_factor;
+                    let pad = theme.spacing.medium;
+                    let close_offset = pad + ui.theme().control_height_sm + theme.spacing.small;
+                    show_sidebar_dialog(ui, &theme, dialog, size, |ui| {
+                        let link = self.core_link.clone();
+                        let config = Arc::clone(&self.config);
+                        ui.row().absolute().top(pad * 0.5).right(close_offset).items_center().children(|ui| {
+                            self.downloads.show_modal_header_controls(
+                                ui,
+                                &theme,
+                                Some(&config),
+                                link.as_deref(),
+                                &mut |_| {},
+                                narrow,
+                            );
                         });
-                        segal_cpui::setting_surface::scroll_edges(ui, theme.palette.canvas, &area, &rows);
-                    });
-                    if open_hotkeys_settings {
-                        let step = NodeGraphAction::OpenSettings(Some(PageId::Hotkeys));
-                        if self.node_graph.may_leave(step.clone()) {
-                            graph_actions.push(step);
-                        } else {
-                            ui.close_dialog(SIDEBAR_DIALOG);
+                        if self.show_model_catalog_modal(ui, &theme, &mut |_| {}) {
+                            let step = NodeGraphAction::OpenSettings(Some(PageId::Transcription));
+                            if self.node_graph.may_leave(step.clone()) {
+                                graph_actions.push(step);
+                            } else {
+                                ui.close_dialog(SIDEBAR_DIALOG);
+                            }
                         }
-                    }
-                });
+                    });
+                } else {
+                    show_sidebar_dialog(ui, &theme, dialog, size, |ui| {
+                        let mut open_hotkeys_settings = false;
+                        if dialog == SidebarDialog::Hotkeys {
+                            open_hotkeys_settings = self.hotkeys_page.show_list_toolbar(ui, &theme, &self.config, self.platform.hotkeys.as_ref());
+                        }
+                        ui.stack().fill().children(|ui| {
+                            let ((_, rows), area) = ui.scroll().fill().children_with_response(|ui| {
+                                ui.column().w_fill().gap(theme.spacing.medium).children_with_response(|ui| match dialog {
+                                    SidebarDialog::Resources => {
+                                        // A link can leave an edited workflow. Ask the same question as the
+                                        // corresponding link in the graph before handing it to the host.
+                                        let mut links = Vec::new();
+                                        let panel = NodeGraphContext { width: size.0, height: size.1, ..workspace_cx };
+                                        self.node_graph.resource_cards(ui, &panel, false, &mut links);
+                                        for link in links {
+                                            if matches!(link, NodeGraphAction::OpenModelDialog) || self.node_graph.may_leave(link.clone()) {
+                                                graph_actions.push(link);
+                                            } else {
+                                                ui.close_dialog(SIDEBAR_DIALOG);
+                                            }
+                                        }
+                                    }
+                                    SidebarDialog::Hotkeys => {
+                                        self.hotkeys_page.show_list_body(ui, &theme, &self.config, self.platform.hotkeys.as_ref());
+                                    }
+                                    SidebarDialog::Settings | SidebarDialog::Models => unreachable!(),
+                                })
+                            });
+                            segal_cpui::setting_surface::scroll_edges(ui, theme.palette.canvas, &area, &rows);
+                        });
+                        if open_hotkeys_settings {
+                            let step = NodeGraphAction::OpenSettings(Some(PageId::Hotkeys));
+                            if self.node_graph.may_leave(step.clone()) {
+                                graph_actions.push(step);
+                            } else {
+                                ui.close_dialog(SIDEBAR_DIALOG);
+                            }
+                        }
+                    });
+                }
             }
             if !ui.is_dialog_open(SIDEBAR_DIALOG) {
                 self.sidebar_dialog = None;
@@ -4137,6 +4171,31 @@ impl SettingsApp {
         self.downloads.use_devices(&self.config);
         let mut open_page = || { open_transcription = true; };
         self.downloads.show_with_config_and_navigation(
+            ui,
+            theme,
+            Some(&self.config),
+            link.as_deref(),
+            self.platform.urls.as_ref(),
+            now,
+            stops,
+            Some(&mut open_page),
+        );
+        open_transcription
+    }
+
+    /// Sidebar Models modal entry point: fixed top chrome + dedicated infinite-scroll container.
+    fn show_model_catalog_modal(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, stops: &mut dyn FnMut(&cpui::Response)) -> bool {
+        let mut open_transcription = false;
+        let now = Instant::now();
+        let link = self.core_link.clone();
+        if let Some(link) = &link
+            && let Some(wait) = self.downloads.poll_with(link, Some(&self.config), now)
+        {
+            ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+        }
+        self.downloads.use_devices(&self.config);
+        let mut open_page = || { open_transcription = true; };
+        self.downloads.show_in_modal(
             ui,
             theme,
             Some(&self.config),

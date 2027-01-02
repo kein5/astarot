@@ -4141,6 +4141,202 @@ fn sidebar_models_opens_the_catalog_and_escape_leaves_the_review_before_the_list
 }
 
 #[test]
+fn sidebar_models_catalog_renders_grid_list_search_popover_and_high_scale() {
+    use astarot_i18n::keys::model_catalog as cat;
+
+    let gib = 1024u64 * 1024 * 1024;
+    let rtx_hw = json!({
+        "phase": "ready",
+        "devices": [
+            { "name": "Vulkan0", "description": "NVIDIA GeForce RTX 4070", "kind": "gpu", "memory_total": 12 * gib, "memory_free": 10 * gib },
+            { "name": "CPU", "description": "CPU", "kind": "cpu", "memory_total": 32 * gib, "memory_free": 20 * gib }
+        ]
+    });
+
+    let wait_catalog = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp| {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            step_frames(ctx, target, app, 2);
+            if !app.downloads_mut().models().is_empty()
+                && ctx.accessibility().nodes.iter().any(|(_, n)| {
+                    n.role() == Role::Button
+                        && n.bounds().is_some_and(|b| b.height() > 10.)
+                        && n.label().is_some_and(|l| {
+                            l.starts_with("Review download (") || l.starts_with("取得内容を確認（")
+                        })
+                })
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "catalog did not finish loading");
+        }
+    };
+
+    let assert_buttons_inside_dialog = |ctx: &Context, label: &str| {
+        let tree = ctx.accessibility();
+        let dialog_bounds = tree
+            .nodes
+            .iter()
+            .find_map(|(_, n)| {
+                (n.role() == Role::Dialog && n.label() == Some(ng::sidebar::MODELS.to_string().as_str()))
+                    .then(|| n.bounds())
+                    .flatten()
+            })
+            .unwrap_or_else(|| panic!("{label}: missing Models dialog"));
+        for (_, n) in &tree.nodes {
+            if n.role() != Role::Button {
+                continue;
+            }
+            let Some(b) = n.bounds() else { continue };
+            if b.width() <= 0. || b.height() <= 0. {
+                continue;
+            }
+            // Only inspect buttons vertically inside the visible dialog box.
+            if b.y0 >= dialog_bounds.y0 && b.y1 <= dialog_bounds.y1 {
+                assert!(
+                    b.x0 >= dialog_bounds.x0 - 2. && b.x1 <= dialog_bounds.x1 + 2.,
+                    "{label}: button {:?} overflows dialog horizontally: btn={b:?} dialog={dialog_bounds:?}",
+                    n.label()
+                );
+            }
+        }
+        dialog_bounds
+    };
+
+    for (lang, scale, shot_name) in [
+        ("ja", 100, "models-ja-100-grid.png"),
+        ("en", 100, "models-en-100-grid.png"),
+        ("ja", 150, "models-ja-150-highscale.png"),
+        ("en", 150, "models-en-150-highscale.png"),
+        ("ja", 200, "models-ja-200-highscale.png"),
+    ] {
+        let _lang = astarot_i18n::testing::use_language(lang);
+        let run = TestRealtime::start();
+        run.realtime
+            .backend()
+            .core()
+            .config()
+            .set("UI_SCALING", json!(scale))
+            .unwrap();
+        let mut app = run.build_app();
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = offscreen_with_jp_fonts(1280., 860., 1.);
+        step_frames(&mut ctx, &mut target, &mut app, 5);
+        click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::MODELS.to_string());
+        wait_catalog(&mut ctx, &mut target, &mut app);
+        app.downloads_mut().set_hardware_for_test(&rtx_hw);
+        step_frames(&mut ctx, &mut target, &mut app, 5);
+        assert!(sidebar_dialog_open(&ctx, ng::sidebar::MODELS));
+        let dialog_bounds = assert_buttons_inside_dialog(&ctx, shot_name);
+        save_offscreen_png(&target, shot_name);
+
+        if lang == "ja" && scale == 100 {
+            // Check 2-column uniform card alignment: first two visible review buttons share exact y0.
+            let review_buttons: Vec<_> = ctx
+                .accessibility()
+                .nodes
+                .iter()
+                .filter_map(|(_, n)| {
+                    (n.role() == Role::Button
+                        && n.label().is_some_and(|l| l.starts_with("取得内容を確認（")))
+                    .then(|| n.bounds())
+                    .flatten()
+                })
+                .filter(|b| b.y0 >= dialog_bounds.y0 && b.y1 <= dialog_bounds.y1 && b.height() > 10.)
+                .collect();
+            assert!(review_buttons.len() >= 4, "expected at least 4 visible cards: {review_buttons:?}");
+            assert!(
+                (review_buttons[0].y0 - review_buttons[1].y0).abs() <= 1.0,
+                "first two cards should align horizontally: {:?}",
+                &review_buttons[..2]
+            );
+            assert!(
+                review_buttons[0].x1 < review_buttons[1].x0,
+                "first two cards should sit side by side: {:?}",
+                &review_buttons[..2]
+            );
+
+            // Capture Slot 4 floating variant popover on a card with 3+ other quantizations.
+            let slot4_label = ctx
+                .accessibility()
+                .nodes
+                .iter()
+                .find_map(|(_, n)| {
+                    (n.role() == Role::Button
+                        && n.label().is_some_and(|l| l.contains("他の量子化") && (l.contains("3件") || l.contains("4件")))
+                        && n.bounds().is_some_and(|b| b.y0 >= dialog_bounds.y0 && b.y1 <= dialog_bounds.y1))
+                    .then(|| n.label().unwrap().to_owned())
+                })
+                .expect("expected a multi-quant Slot 4 trigger");
+            click_access_node(&mut ctx, &mut target, &mut app, &slot4_label);
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+            save_offscreen_png(&target, "models-ja-100-variants-popover.png");
+            // First Escape closes the popover while keeping the Models modal open.
+            ctx.input.push_key(Key::Escape);
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+            assert!(sidebar_dialog_open(&ctx, ng::sidebar::MODELS));
+
+            // Capture Comparison List mode.
+            click_access_node(&mut ctx, &mut target, &mut app, &cat::layout::LIST.to_string());
+            step_frames(&mut ctx, &mut target, &mut app, 5);
+            assert_buttons_inside_dialog(&ctx, "models-ja-100-list.png");
+            save_offscreen_png(&target, "models-ja-100-list.png");
+
+            // Switch back to Grid and search for VOICEVOX character "ずんだ", verify Slot 4 hit + staged Escape.
+            click_access_node(&mut ctx, &mut target, &mut app, &cat::layout::GRID.to_string());
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+            let search_bounds = ctx
+                .accessibility()
+                .nodes
+                .iter()
+                .find_map(|(_, n)| {
+                    (n.role() == Role::TextInput
+                        && n.label() == Some(cat::SEARCH_LABEL.to_string().as_str()))
+                    .then(|| n.bounds())
+                    .flatten()
+                })
+                .expect("expected catalog search TextInput");
+            let sx = ((search_bounds.x0 + search_bounds.x1) * 0.5) as f32;
+            let sy = ((search_bounds.y0 + search_bounds.y1) * 0.5) as f32;
+            ctx.input.pointer = Some((sx, sy));
+            ctx.input.pressed = true;
+            ctx.input.down = true;
+            let _ = ctx.frame(&mut target, &mut app);
+            ctx.input.pressed = false;
+            ctx.input.down = false;
+            ctx.input.released = true;
+            let _ = ctx.frame(&mut target, &mut app);
+            ctx.input.released = false;
+            ctx.input.text.push_str("ずんだ");
+            step_frames(&mut ctx, &mut target, &mut app, 5);
+            assert!(
+                ctx.accessibility()
+                    .nodes
+                    .iter()
+                    .any(|(_, n)| n.label().is_some_and(|l| l.contains("ずんだもん"))),
+                "expected VOICEVOX character hit in Slot 4"
+            );
+            save_offscreen_png(&target, "models-ja-100-search-voicevox.png");
+
+            // Staged Escape: first Escape clears search query, dialog stays open.
+            ctx.input.push_key(Key::Escape);
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+            assert!(sidebar_dialog_open(&ctx, ng::sidebar::MODELS), "first Escape should only clear search");
+            assert!(
+                !app.downloads_mut().has_active_search_query(),
+                "search query should be cleared on first Escape"
+            );
+            // Second Escape closes the Models modal.
+            ctx.input.push_key(Key::Escape);
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+            assert!(!sidebar_dialog_open(&ctx, ng::sidebar::MODELS), "second Escape should close modal");
+        }
+        run.shutdown();
+    }
+}
+
+#[test]
 fn sidebar_shortcut_opens_hotkeys_above_resources() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
