@@ -1,8 +1,8 @@
-<p align="center">
-  <img src="docs/brand/astarot/social-preview.jpg" width="560" alt="ASTAROT: node-based speech and translation">
-</p>
-
-<a name="astarot"></a>
+<h1><a id="astarot"></a>
+<!-- draw-readme:hero -->
+<picture><source media="(min-width: 481px)" srcset="assets/readme/hide.svg" width="0" height="0"><source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-narrow-dark.svg"><img src="assets/readme/hero-narrow-light.svg" width="100%" align="absbottom" alt=""></picture><picture><source media="(max-width: 480px), (min-width: 668px) and (max-width: 767px), (min-width: 932px)" srcset="assets/readme/hide.svg" width="0" height="0"><source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-compact-dark.svg"><img src="assets/readme/hero-compact-light.svg" width="100%" align="absbottom" alt=""></picture><picture><source media="(max-width: 667px), (min-width: 768px) and (max-width: 931px), (min-width: 1266px)" srcset="assets/readme/hide.svg" width="0" height="0"><source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-mid-dark.svg"><img src="assets/readme/hero-mid-light.svg" width="100%" align="absbottom" alt=""></picture><picture><source media="(max-width: 1265px)" srcset="assets/readme/hide.svg" width="0" height="0"><source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-dark.svg"><img src="assets/readme/hero-light.svg" align="absbottom" alt="ASTAROT — Speech, Translation, Accessibility, Revoicing &amp; OCR Toolkit. Node graph pipeline connecting audio and text inputs through ASR, translation and OCR to captions, TTS, RVC and extensible plugins."></picture>
+<!-- /draw-readme -->
+</h1>
 
 <p align="center">
   <strong>Connect speech recognition, translation, captions and text to speech in a node graph. Extend it with plugins.</strong>
@@ -52,6 +52,12 @@ The main window shows a node graph. Start with a template and connect the cards.
 
 A [plugin](https://kein5.github.io/astarot/en/guide/privacy) can process text, supply inputs or events, add actions or run audio workers in a workflow. Register only programs you trust. They run with your permissions and can access files and the network.
 
+<p>
+<!-- draw-readme:workflow -->
+<picture><source media="(min-width: 481px)" srcset="assets/readme/hide.svg" width="0" height="0"><source media="(prefers-color-scheme: dark)" srcset="assets/readme/workflow-narrow-dark.svg"><img src="assets/readme/workflow-narrow-light.svg" width="100%" align="absbottom" alt=""></picture><picture><source media="(max-width: 480px), (min-width: 668px) and (max-width: 767px), (min-width: 932px)" srcset="assets/readme/hide.svg" width="0" height="0"><source media="(prefers-color-scheme: dark)" srcset="assets/readme/workflow-compact-dark.svg"><img src="assets/readme/workflow-compact-light.svg" width="100%" align="absbottom" alt=""></picture><picture><source media="(max-width: 667px), (min-width: 768px) and (max-width: 931px), (min-width: 1266px)" srcset="assets/readme/hide.svg" width="0" height="0"><source media="(prefers-color-scheme: dark)" srcset="assets/readme/workflow-mid-dark.svg"><img src="assets/readme/workflow-mid-light.svg" width="100%" align="absbottom" alt=""></picture><picture><source media="(max-width: 1265px)" srcset="assets/readme/hide.svg" width="0" height="0"><source media="(prefers-color-scheme: dark)" srcset="assets/readme/workflow-dark.svg"><img src="assets/readme/workflow-light.svg" align="absbottom" alt="ASTAROT default workflow diagram. From you to others: Microphone through speech.cpp ASR and Text input merge into Translation, outputting to VRChat chat (OSC and log) and TTS into Virtual mic; Microphone also routes through RVC Voice changer into Virtual mic. From others to you: Speaker audio through speech.cpp ASR and Chat reading (OCR) merge into Translation and Caption overlay (VR and Desktop). Plugins can extend text, inputs, events, actions and audio workers."></picture>
+<!-- /draw-readme -->
+</p>
+
 ### Live captions and translated speech
 
 The bundled speech.cpp ASR servers transcribe what you say into your microphone and what other players say.
@@ -65,6 +71,12 @@ Use RVC to change how your voice sounds through the microphone. On Windows and L
 For CUDA, you need an NVIDIA GeForce GTX 16 series or RTX 20 series GPU or newer and driver 580 or later. Since 0.6.0, you can also use DirectML on Windows with a DirectX 12 GPU. CPU conversion adds more delay and needs a CPU fast enough to process live audio.
 
 ASTAROT dropped Seed-VC in 0.5.0. If you saved Seed-VC as your setting, the app switches it to RVC.
+
+<p>
+<!-- draw-readme:voice-routes -->
+<picture><source media="(min-width: 481px)" srcset="assets/readme/hide.svg" width="0" height="0"><source media="(prefers-color-scheme: dark)" srcset="assets/readme/voice-routes-narrow-dark.svg"><img src="assets/readme/voice-routes-narrow-light.svg" width="100%" align="absbottom" alt=""></picture><picture><source media="(max-width: 480px), (min-width: 668px) and (max-width: 767px), (min-width: 932px)" srcset="assets/readme/hide.svg" width="0" height="0"><source media="(prefers-color-scheme: dark)" srcset="assets/readme/voice-routes-compact-dark.svg"><img src="assets/readme/voice-routes-compact-light.svg" width="100%" align="absbottom" alt=""></picture><picture><source media="(max-width: 667px), (min-width: 768px) and (max-width: 931px), (min-width: 1266px)" srcset="assets/readme/hide.svg" width="0" height="0"><source media="(prefers-color-scheme: dark)" srcset="assets/readme/voice-routes-mid-dark.svg"><img src="assets/readme/voice-routes-mid-light.svg" width="100%" align="absbottom" alt=""></picture><picture><source media="(max-width: 1265px)" srcset="assets/readme/hide.svg" width="0" height="0"><source media="(prefers-color-scheme: dark)" srcset="assets/readme/voice-routes-dark.svg"><img src="assets/readme/voice-routes-light.svg" align="absbottom" alt="Independent voice and text outputs in ASTAROT. Each path switches on or off separately: Text or translation to OSC chat text in VRChat chatbox; Text or translation through TTS (speech.cpp with Irodori-TTS or Qwen3-TTS, or VOICEVOX) to Virtual microphone with optional monitor; and Your microphone through Voice changer (RVC on CUDA, DirectML or CPU) to Virtual microphone."></picture>
+<!-- /draw-readme -->
+</p>
 
 ### Local translation with TranslateGemma
 
@@ -165,7 +177,11 @@ See [the December 13, 2026 measurements](docs/records/readme-performance-2026-12
 
 On December 26, 2026, we measured six idle apps on one Windows 11 PC with a Core i7-1255U, 32 GB of RAM and a GeForce RTX 3060 Ti. ASTAROT 0.10.0 had the smallest median working set at 113.17 MiB.
 
-![Median idle working set · ASTAROT 113.17 MiB · VRCLT 141.89 MiB · TTS Voice Wizard 167.28 MiB · Kikitan Translator 578.65 MiB · VRCTextboxSTT 652.29 MiB · VRCT 678.77 MiB](docs/readmes/images/idle-memory-en.svg)
+<p>
+<!-- draw-readme:idle-memory -->
+<picture><source media="(min-width: 481px)" srcset="assets/readme/hide.svg" width="0" height="0"><source media="(prefers-color-scheme: dark)" srcset="assets/readme/idle-memory-narrow-dark.svg"><img src="assets/readme/idle-memory-narrow-light.svg" width="100%" align="absbottom" alt=""></picture><picture><source media="(max-width: 480px), (min-width: 668px) and (max-width: 767px), (min-width: 932px)" srcset="assets/readme/hide.svg" width="0" height="0"><source media="(prefers-color-scheme: dark)" srcset="assets/readme/idle-memory-compact-dark.svg"><img src="assets/readme/idle-memory-compact-light.svg" width="100%" align="absbottom" alt=""></picture><picture><source media="(max-width: 667px), (min-width: 768px) and (max-width: 931px), (min-width: 1266px)" srcset="assets/readme/hide.svg" width="0" height="0"><source media="(prefers-color-scheme: dark)" srcset="assets/readme/idle-memory-mid-dark.svg"><img src="assets/readme/idle-memory-mid-light.svg" width="100%" align="absbottom" alt=""></picture><picture><source media="(max-width: 1265px)" srcset="assets/readme/hide.svg" width="0" height="0"><source media="(prefers-color-scheme: dark)" srcset="assets/readme/idle-memory-dark.svg"><img src="assets/readme/idle-memory-light.svg" align="absbottom" alt="Median idle working set on Windows (Dec 26, 2026) · ASTAROT 0.10.0: 113.17 MiB · VRCLT 2.2.2: 141.89 MiB · TTS Voice Wizard 1.8.0.2: 167.28 MiB · Kikitan Translator 2.0.2: 578.65 MiB · VRCTextboxSTT 2.1.5: 652.29 MiB · VRCT 4.0.0: 678.77 MiB"></picture>
+<!-- /draw-readme -->
+</p>
 
 We counted each app and its child processes. VRCTextboxSTT loads a speech recognition model at startup and keeps it in memory while idle. See [the app versions and measurement method](docs/records/readme-performance-2026-12-26.md).
 

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="324" height="346" viewBox="0 0 324 346"><style>
+svg{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif,"Apple Color Emoji","Segoe UI Emoji"}
+.panel{fill:#f6f6f8;stroke:#d4d4d8;stroke-width:1}
+.card{fill:#ffffff;stroke:#c8c9d0;stroke-width:1}
+.card-out{fill:#f1f2f7;stroke:#72737c;stroke-width:1}
+.card-focal{fill:#eef0fa;stroke:#5b67ad;stroke-width:1.4}
+.card-plugin{fill:#f8f7fc;stroke:#6a59b5;stroke-width:1.2;stroke-dasharray:5 3.5}
+.pill{fill:#eceef8;stroke:#5b67ad;stroke-width:1}
+.rule{stroke:#dcdde3;stroke-width:1}
+.rule-dash{stroke:#d4d4d8;stroke-width:1;stroke-dasharray:4 4}
+.brand{fill:#261633}
+.fg{fill:#1e1e20}
+.sec{fill:#45464d}
+.muted{fill:#575860}
+.accent{fill:#485291}
+.mono{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace}
+.w-audio{fill:none;stroke:#0f766e;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.w-text{fill:none;stroke:#5b46b2;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.w-speech{fill:none;stroke:#485291;stroke-width:2;stroke-dasharray:5 3.5;stroke-linecap:round;stroke-linejoin:round}
+.p-audio{fill:#0f766e}
+.p-text{fill:#5b46b2}
+.p-speech{fill:#485291}
+.p-run{fill:#15803d}
+.bar-track{fill:#e4e5ec}
+.bar-hi{fill:#485291}
+.bar-other{fill:#686a76}
+.pulse{fill:none;stroke:#485291;stroke-width:2.6;stroke-linecap:round;stroke-dasharray:14 100;animation:flowPulse 4.6s linear infinite}
+.pulse-d1{animation-delay:-1.5s}
+.pulse-d2{animation-delay:-3.0s}
+@keyframes flowPulse{0%{stroke-dashoffset:114;opacity:0}12%{opacity:0.95}82%{opacity:0.95}100%{stroke-dashoffset:-14;opacity:0}}
+@media (prefers-reduced-motion: reduce){*{animation:none!important}.pulse{opacity:0!important}}
+
+</style><defs><pattern id="vr-324-light" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r="1" fill="rgba(30,30,32,0.11)"/></pattern></defs><rect x="0.5" y="0.5" width="323" height="345" rx="12" class="panel"/><rect x="1" y="1" width="322" height="344" rx="11.5" fill="url(#vr-324-light)"/><text x="14" y="32" font-size="15.5" font-weight="700" class="fg">Independent voice &amp; text outputs</text><text x="14" y="54" font-size="14" class="muted">Switch each path separately</text><line x1="14" y1="68" x2="310" y2="68" class="rule"/><rect x="14" y="82" width="296" height="76" rx="8" class="card-focal"/><circle cx="28" cy="104" r="4.5" class="p-text"/><text x="40" y="109" font-size="14" font-weight="700" class="accent">OSC chat</text><text x="26" y="131" font-size="14" font-weight="600" class="fg">Text → VRChat chatbox</text><text x="26" y="150" font-size="14" class="muted">Keep speaking in your own voice</text><rect x="14" y="170" width="296" height="76" rx="8" class="card"/><circle cx="28" cy="192" r="4.5" class="p-speech"/><text x="40" y="197" font-size="14" font-weight="700" class="accent">TTS</text><text x="26" y="219" font-size="14" font-weight="600" class="fg">Text → TTS → Virtual mic</text><text x="26" y="238" font-size="14" class="muted">Irodori-TTS · Qwen3-TTS · monitor</text><rect x="14" y="258" width="296" height="76" rx="8" class="card"/><circle cx="28" cy="280" r="4.5" class="p-audio"/><text x="40" y="285" font-size="14" font-weight="700" class="accent">RVC</text><text x="26" y="307" font-size="14" font-weight="600" class="fg">Mic → RVC → Virtual mic</text><text x="26" y="326" font-size="14" class="muted">CUDA · DirectML · CPU</text></svg>

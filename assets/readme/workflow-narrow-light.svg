@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="324" height="656" viewBox="0 0 324 656"><style>
+svg{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif,"Apple Color Emoji","Segoe UI Emoji"}
+.panel{fill:#f6f6f8;stroke:#d4d4d8;stroke-width:1}
+.card{fill:#ffffff;stroke:#c8c9d0;stroke-width:1}
+.card-out{fill:#f1f2f7;stroke:#72737c;stroke-width:1}
+.card-focal{fill:#eef0fa;stroke:#5b67ad;stroke-width:1.4}
+.card-plugin{fill:#f8f7fc;stroke:#6a59b5;stroke-width:1.2;stroke-dasharray:5 3.5}
+.pill{fill:#eceef8;stroke:#5b67ad;stroke-width:1}
+.rule{stroke:#dcdde3;stroke-width:1}
+.rule-dash{stroke:#d4d4d8;stroke-width:1;stroke-dasharray:4 4}
+.brand{fill:#261633}
+.fg{fill:#1e1e20}
+.sec{fill:#45464d}
+.muted{fill:#575860}
+.accent{fill:#485291}
+.mono{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace}
+.w-audio{fill:none;stroke:#0f766e;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.w-text{fill:none;stroke:#5b46b2;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.w-speech{fill:none;stroke:#485291;stroke-width:2;stroke-dasharray:5 3.5;stroke-linecap:round;stroke-linejoin:round}
+.p-audio{fill:#0f766e}
+.p-text{fill:#5b46b2}
+.p-speech{fill:#485291}
+.p-run{fill:#15803d}
+.bar-track{fill:#e4e5ec}
+.bar-hi{fill:#485291}
+.bar-other{fill:#686a76}
+.pulse{fill:none;stroke:#485291;stroke-width:2.6;stroke-linecap:round;stroke-dasharray:14 100;animation:flowPulse 4.6s linear infinite}
+.pulse-d1{animation-delay:-1.5s}
+.pulse-d2{animation-delay:-3.0s}
+@keyframes flowPulse{0%{stroke-dashoffset:114;opacity:0}12%{opacity:0.95}82%{opacity:0.95}100%{stroke-dashoffset:-14;opacity:0}}
+@media (prefers-reduced-motion: reduce){*{animation:none!important}.pulse{opacity:0!important}}
+
+</style><defs><pattern id="wf-324-light" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r="1" fill="rgba(30,30,32,0.11)"/></pattern></defs><rect x="0.5" y="0.5" width="323" height="655" rx="12" class="panel"/><rect x="1" y="1" width="322" height="654" rx="11.5" fill="url(#wf-324-light)"/><text x="14" y="32" font-size="16" font-weight="700" class="fg">Default workflow</text><circle cx="19" cy="52" r="4" class="p-audio"/><text x="29" y="57" font-size="14" class="sec">Audio</text><circle cx="96" cy="52" r="4" class="p-text"/><text x="106" y="57" font-size="14" class="sec">Text</text><line x1="162" y1="52" x2="182" y2="52" class="w-speech"/><text x="190" y="57" font-size="14" class="sec">Speech</text><line x1="14" y1="70" x2="310" y2="70" class="rule"/><text x="14" y="94" font-size="14" font-weight="600" class="accent">From you to others</text><rect x="14" y="106" width="143" height="54" rx="8" class="card"/><text x="24" y="129" font-size="14" font-weight="600" class="fg">Mic → ASR</text><text x="24" y="149" font-size="14" class="muted">speech.cpp</text><rect x="167" y="106" width="143" height="54" rx="8" class="card"/><text x="177" y="129" font-size="14" font-weight="600" class="fg">Text input</text><text x="177" y="149" font-size="14" class="muted">Quick Chat</text><path d="M85.5 160 L85.5 176" class="w-text"/><path d="M82 173 L85.5 179 L89 173 Z" class="p-text"/><path d="M238.5 160 L238.5 176" class="w-text"/><path d="M235 173 L238.5 179 L242 173 Z" class="p-text"/><rect x="14" y="180" width="296" height="44" rx="8" class="card-focal"/><text x="162" y="207" text-anchor="middle" font-size="14" font-weight="600" class="fg">Translation (Local / API)</text><path d="M85.5 224 L85.5 240" class="w-text"/><path d="M82 237 L85.5 243 L89 237 Z" class="p-text"/><path d="M238.5 224 L238.5 240" class="w-speech"/><path d="M235 237 L238.5 243 L242 237 Z" class="p-speech"/><rect x="14" y="244" width="143" height="54" rx="8" class="card-out"/><text x="24" y="267" font-size="14" font-weight="600" class="fg">VRChat chat</text><text x="24" y="287" font-size="14" class="muted">OSC · Log</text><rect x="167" y="244" width="143" height="54" rx="8" class="card-out"/><text x="177" y="267" font-size="14" font-weight="600" class="fg">Virtual mic</text><text x="177" y="287" font-size="14" class="muted">TTS · RVC</text><line x1="14" y1="316" x2="310" y2="316" class="rule-dash"/><text x="14" y="340" font-size="14" font-weight="600" class="accent">From others to you</text><rect x="14" y="352" width="143" height="54" rx="8" class="card"/><text x="24" y="375" font-size="14" font-weight="600" class="fg">Speaker ASR</text><text x="24" y="395" font-size="14" class="muted">speech.cpp</text><rect x="167" y="352" width="143" height="54" rx="8" class="card"/><text x="177" y="375" font-size="14" font-weight="600" class="fg">Chat reading</text><text x="177" y="395" font-size="14" class="muted">OCR</text><path d="M85.5 406 L85.5 422" class="w-text"/><path d="M82 419 L85.5 425 L89 419 Z" class="p-text"/><path d="M238.5 406 L238.5 422" class="w-text"/><path d="M235 419 L238.5 425 L242 419 Z" class="p-text"/><rect x="14" y="426" width="296" height="54" rx="8" class="card-out"/><text x="162" y="449" text-anchor="middle" font-size="14" font-weight="600" class="fg">Translation → Caption overlay</text><text x="162" y="469" text-anchor="middle" font-size="14" class="muted">VR · Desktop</text><rect x="14" y="496" width="296" height="52" rx="8" class="card-plugin"/><text x="162" y="518" text-anchor="middle" font-size="14" font-weight="600" class="accent">+ Plugins extend any stage</text><text x="162" y="538" text-anchor="middle" font-size="14" class="sec">Text · Inputs · Events · Audio</text></svg>

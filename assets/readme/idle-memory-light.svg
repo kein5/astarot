@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="838" height="336" viewBox="0 0 838 336"><style>
+svg{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif,"Apple Color Emoji","Segoe UI Emoji"}
+.panel{fill:#f6f6f8;stroke:#d4d4d8;stroke-width:1}
+.card{fill:#ffffff;stroke:#c8c9d0;stroke-width:1}
+.card-out{fill:#f1f2f7;stroke:#72737c;stroke-width:1}
+.card-focal{fill:#eef0fa;stroke:#5b67ad;stroke-width:1.4}
+.card-plugin{fill:#f8f7fc;stroke:#6a59b5;stroke-width:1.2;stroke-dasharray:5 3.5}
+.pill{fill:#eceef8;stroke:#5b67ad;stroke-width:1}
+.rule{stroke:#dcdde3;stroke-width:1}
+.rule-dash{stroke:#d4d4d8;stroke-width:1;stroke-dasharray:4 4}
+.brand{fill:#261633}
+.fg{fill:#1e1e20}
+.sec{fill:#45464d}
+.muted{fill:#575860}
+.accent{fill:#485291}
+.mono{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace}
+.w-audio{fill:none;stroke:#0f766e;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.w-text{fill:none;stroke:#5b46b2;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.w-speech{fill:none;stroke:#485291;stroke-width:2;stroke-dasharray:5 3.5;stroke-linecap:round;stroke-linejoin:round}
+.p-audio{fill:#0f766e}
+.p-text{fill:#5b46b2}
+.p-speech{fill:#485291}
+.p-run{fill:#15803d}
+.bar-track{fill:#e4e5ec}
+.bar-hi{fill:#485291}
+.bar-other{fill:#686a76}
+.pulse{fill:none;stroke:#485291;stroke-width:2.6;stroke-linecap:round;stroke-dasharray:14 100;animation:flowPulse 4.6s linear infinite}
+.pulse-d1{animation-delay:-1.5s}
+.pulse-d2{animation-delay:-3.0s}
+@keyframes flowPulse{0%{stroke-dashoffset:114;opacity:0}12%{opacity:0.95}82%{opacity:0.95}100%{stroke-dashoffset:-14;opacity:0}}
+@media (prefers-reduced-motion: reduce){*{animation:none!important}.pulse{opacity:0!important}}
+
+</style><defs><pattern id="mem-838-light" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r="1" fill="rgba(30,30,32,0.11)"/></pattern></defs><rect x="0.5" y="0.5" width="837" height="335" rx="12" class="panel"/><rect x="1" y="1" width="836" height="334" rx="11.5" fill="url(#mem-838-light)"/><text x="26" y="36" font-size="18" font-weight="700" class="fg">Idle memory on Windows</text><text x="812" y="36" text-anchor="end" font-size="13.5" class="muted">Median working set (MiB) · Dec 26, 2026</text><line x1="26" y1="52" x2="812" y2="52" class="rule"/><line x1="262" y1="64" x2="262" y2="290" class="rule-dash"/><text x="262" y="310" text-anchor="middle" font-size="13" class="muted">0</text><line x1="389.5" y1="64" x2="389.5" y2="290" class="rule-dash"/><text x="389.5" y="310" text-anchor="middle" font-size="13" class="muted">200</text><line x1="516.5" y1="64" x2="516.5" y2="290" class="rule-dash"/><text x="516.5" y="310" text-anchor="middle" font-size="13" class="muted">400</text><line x1="644" y1="64" x2="644" y2="290" class="rule-dash"/><text x="644" y="310" text-anchor="middle" font-size="13" class="muted">600</text><text x="812" y="310" text-anchor="end" font-size="13" class="muted">MiB (lower is less)</text><text x="26" y="87" font-size="15" font-weight="700" class="accent">ASTAROT 0.10.0</text><rect x="262" y="74" width="432" height="16" rx="4" class="bar-track"/><rect x="262" y="74" width="72" height="16" rx="4" class="bar-hi"/><text x="812" y="87" text-anchor="end" font-size="15" font-weight="700" class="accent">113.17 MiB</text><text x="26" y="125" font-size="15" font-weight="500" class="fg">VRCLT 2.2.2</text><rect x="262" y="112" width="432" height="16" rx="4" class="bar-track"/><rect x="262" y="112" width="90.5" height="16" rx="4" class="bar-other"/><text x="812" y="125" text-anchor="end" font-size="15" font-weight="500" class="fg">141.89 MiB</text><text x="26" y="163" font-size="15" font-weight="500" class="fg">TTS Voice Wizard 1.8.0.2</text><rect x="262" y="150" width="432" height="16" rx="4" class="bar-track"/><rect x="262" y="150" width="106.5" height="16" rx="4" class="bar-other"/><text x="812" y="163" text-anchor="end" font-size="15" font-weight="500" class="fg">167.28 MiB</text><text x="26" y="201" font-size="15" font-weight="500" class="fg">Kikitan Translator 2.0.2</text><rect x="262" y="188" width="432" height="16" rx="4" class="bar-track"/><rect x="262" y="188" width="368.5" height="16" rx="4" class="bar-other"/><text x="812" y="201" text-anchor="end" font-size="15" font-weight="500" class="fg">578.65 MiB</text><text x="26" y="239" font-size="15" font-weight="500" class="fg">VRCTextboxSTT 2.1.5</text><rect x="262" y="226" width="432" height="16" rx="4" class="bar-track"/><rect x="262" y="226" width="415" height="16" rx="4" class="bar-other"/><text x="812" y="239" text-anchor="end" font-size="15" font-weight="500" class="fg">652.29 MiB</text><text x="26" y="277" font-size="15" font-weight="500" class="fg">VRCT 4.0.0</text><rect x="262" y="264" width="432" height="16" rx="4" class="bar-track"/><rect x="262" y="264" width="432" height="16" rx="4" class="bar-other"/><text x="812" y="277" text-anchor="end" font-size="15" font-weight="500" class="fg">678.77 MiB</text></svg>

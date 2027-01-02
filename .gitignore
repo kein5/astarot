@@ -88,3 +88,6 @@ CLAUDE.md
 
 # Written for one release build by tools/installer_package_hashes.py
 distribution/nsis/package-hashes.nsh
+
+# Local screenshots written by draw-readme verification scripts
+readme-shots/

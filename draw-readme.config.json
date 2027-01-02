@@ -1,0 +1,16 @@
+{
+  "figures": {
+    "hero": {
+      "alt": "ASTAROT — Speech, Translation, Accessibility, Revoicing & OCR Toolkit. Node graph pipeline connecting audio and text inputs through ASR, translation and OCR to captions, TTS, RVC and extensible plugins."
+    },
+    "workflow": {
+      "alt": "ASTAROT default workflow diagram. From you to others: Microphone through speech.cpp ASR and Text input merge into Translation, outputting to VRChat chat (OSC and log) and TTS into Virtual mic; Microphone also routes through RVC Voice changer into Virtual mic. From others to you: Speaker audio through speech.cpp ASR and Chat reading (OCR) merge into Translation and Caption overlay (VR and Desktop). Plugins can extend text, inputs, events, actions and audio workers."
+    },
+    "voice-routes": {
+      "alt": "Independent voice and text outputs in ASTAROT. Each path switches on or off separately: Text or translation to OSC chat text in VRChat chatbox; Text or translation through TTS (speech.cpp with Irodori-TTS or Qwen3-TTS, or VOICEVOX) to Virtual microphone with optional monitor; and Your microphone through Voice changer (RVC on CUDA, DirectML or CPU) to Virtual microphone."
+    },
+    "idle-memory": {
+      "alt": "Median idle working set on Windows (Dec 26, 2026) · ASTAROT 0.10.0: 113.17 MiB · VRCLT 2.2.2: 141.89 MiB · TTS Voice Wizard 1.8.0.2: 167.28 MiB · Kikitan Translator 2.0.2: 578.65 MiB · VRCTextboxSTT 2.1.5: 652.29 MiB · VRCT 4.0.0: 678.77 MiB"
+    }
+  }
+}
