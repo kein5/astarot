@@ -814,7 +814,7 @@ pub(super) fn outlet_words(kind: &str) -> Option<astarot_i18n::Key> {
 /// The state of a node and what is chosen for it, in one line for assistive technology, the tooltip
 /// of the card and the list of a narrow window:
 /// - Running: summary only
-/// - StoppedBySafeMode: `安全モードで停止中 ・ <summary>`
+/// - StoppedBySafeMode: `安全モードで制限中 ・ <summary>`
 /// - InputDisconnected: `入力が未接続 ・ <summary>`
 /// - StoppedByWorkflow / EmergencyStopped: `停止中 ・ <summary>`
 /// - SelfOff: `停止中 ・ <summary>` for server kinds, `オフ ・ <summary>` otherwise
@@ -2440,7 +2440,7 @@ mod tests {
             // Safe mode stop shows amber reason prefix.
             assert!(
                 format_card_status_line(kind, NodeCardState::StoppedBySafeMode, &summary)
-                    .starts_with("安全モードで停止中")
+                    .starts_with("安全モードで制限中")
             );
             // Input disconnected shows amber reason prefix.
             assert!(

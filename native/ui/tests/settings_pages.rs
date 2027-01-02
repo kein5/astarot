@@ -2410,8 +2410,8 @@ fn japanese_voice_controls_follow_the_downloaded_model_and_reference_voice() {
         });
         stage.frames(2);
         for (role, label, visible, saved) in [
-            (Role::ComboBox, "Codec Decoder", decoder, "w768-48k（蒸留版）"),
-            (Role::TextInput, "Voice Caption", caption, "落ち着いた低い声"),
+            (Role::ComboBox, "音声デコーダー", decoder, "w768-48k（蒸留版）"),
+            (Role::TextInput, "声の指定", caption, "落ち着いた低い声"),
         ] {
             let row = stage.find(role, label);
             assert_eq!(row.is_some(), visible, "{path} {name} {server} {label}");
