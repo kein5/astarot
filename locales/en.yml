@@ -1459,8 +1459,8 @@ config_page:
                 music: "[Music]"
             external_cli_translation:
                 label: "External CLI translation"
-                lead: "Translate your own speech with a local CLI tool."
-                desc: "Adds External CLI as a translation engine for your microphone and chat messages only. Each translation runs one isolated process in an empty temporary folder with a minimal environment. ASTAROT never reads or stores CLI credentials. Check each service's terms before enabling."
+                lead: "Translate your speech with Codex CLI or Claude Code."
+                desc: "Install Codex CLI or Claude Code on your PC, sign in, and give consent in Translation settings. For a custom CLI, specify the executable path. Only your microphone input and chat messages are translated. Check the service terms before use."
 
     # The Updater page (#466, #1537): its other texts are under app_update.
     updater:

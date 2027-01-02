@@ -1452,8 +1452,8 @@ config_page:
                 music: "(音樂 )"
             external_cli_translation:
                 label: "CLI 翻譯"
-                lead: "用本地CLI工具翻譯自己的語音。"
-                desc: "只為您的麥克風和聊天訊息提供外部CLI作為翻譯引擎。每個翻譯都會在一個空虛的臨時資料夾中進行一個單獨的過程，並具有最小的環境。ASTAROT 永遠不會讀取或儲存 CLI 證書。在允許之前，請檢查每個服務的條款。"
+                lead: "使用 Codex CLI 或 Claude Code 翻譯自己的發言。"
+                desc: "在電腦上安裝 Codex CLI 或 Claude Code 並登入，然後在「翻譯」設定中同意使用。自訂 CLI 需指定執行檔路徑。僅翻譯自己的麥克風輸入和聊天訊息。使用前請查看服務條款。"
 
     # The Updater page (#466, #1537): its other texts are under app_update.
     updater:
