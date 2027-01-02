@@ -364,17 +364,13 @@ impl NodeModels {
                 Some(ListOf { target: "asr", .. }) => words::COMMON_MIC,
                 _ => words::COMMON_VOICE,
             };
-            let mut open = |ui: &mut Ui<'_>| {
-                if ui.button(ng::sidebar::CATALOG.to_string()).small().outline().clicked() {
+            let catalog_label = ng::sidebar::CATALOG.to_string();
+            let whose_hint = whose.to_string();
+            ui.row().w_fill().py(theme.spacing.xsmall).gap(theme.spacing.small).items_center().justify_end().children(|ui| {
+                crate::resources_page::info(ui, theme, &catalog_label, &whose_hint);
+                if ui.button(&catalog_label).small().outline().clicked() {
                     *action = Some(InspectorAction::Catalog);
                 }
-            };
-            let around = if stacked { segal_cpui::style!(theme, "items-end") } else { segal_cpui::style!(theme, "flex-row items-center") };
-            ui.container(around.w_fill().py(theme.spacing.xsmall).gap(theme.spacing.small)).children(|ui| {
-                segal_cpui::view!(ui, theme, {
-                    <text class="w-full text-description text-secondary">{whose.to_string()}</text>
-                });
-                open(ui);
             });
         });
         self.lists = lists;

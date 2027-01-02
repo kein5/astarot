@@ -86,15 +86,29 @@ impl<'a> InspectorRowLayout<'a> {
 
     /// Winc-style grouped section: muted section heading above a rounded surface card.
     pub fn section(&self, ui: &mut Ui<'_>, title: &str, body: impl FnOnce(&mut Ui<'_>)) {
+        self.section_with_header(ui, title, |_| {}, body);
+    }
+
+    /// Grouped section with an optional trailing header slot (e.g., `ⓘ` tooltip or source badge).
+    pub fn section_with_header(
+        &self,
+        ui: &mut Ui<'_>,
+        title: &str,
+        header_trailing: impl FnOnce(&mut Ui<'_>),
+        body: impl FnOnce(&mut Ui<'_>),
+    ) {
         ui.column()
             .w_fill()
             .gap(self.theme.spacing.xsmall)
             .children(|ui| {
-                ui.text(title)
-                    .text_size(self.theme.typography.description)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(self.theme.palette.secondary_text)
-                    .w_fill();
+                ui.row().w_fill().items_center().gap(self.theme.spacing.xsmall).children(|ui| {
+                    ui.text(title)
+                        .text_size(self.theme.typography.description)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(self.theme.palette.secondary_text)
+                        .w_fill();
+                    header_trailing(ui);
+                });
                 ui.column()
                     .w_fill()
                     .bg(self.theme.palette.surface)
@@ -144,25 +158,32 @@ impl<'a> InspectorRowLayout<'a> {
         subtitle: Option<&str>,
         control: impl FnOnce(&mut Ui<'_>),
     ) {
-        ui.row()
-            .w_fill()
-            .min_h(self.row_min_height)
-            .py(4.0)
-            .gap(self.theme.spacing.small)
-            .items_center()
-            .children(|ui| {
-                self.words(ui, label, subtitle);
-                control(ui);
-            });
+        self.control_row_with_hint(ui, label, None, None, subtitle, control);
     }
 
-    /// The name of a row with its line of explanation.
-    fn words(&self, ui: &mut Ui<'_>, label: &str, subtitle: Option<&str>) {
+    /// The name of a row with an optional inline subtitle, optional `Custom` pill, and optional `ⓘ` hint.
+    fn words_with_hint(&self, ui: &mut Ui<'_>, label: &str, badge: Option<&str>, hint: Option<&str>, subtitle: Option<&str>) {
         ui.column().w_fill().gap(2.0).children(|ui| {
-            ui.text(label)
-                .w_fill()
-                .text_size(self.theme.typography.body)
-                .text_color(self.theme.palette.text);
+            ui.flow().w_fill().items_center().gap(4.0).children(|ui| {
+                ui.text(label)
+                    .text_size(self.theme.typography.body)
+                    .text_color(self.theme.palette.text);
+                if let Some(pill) = badge {
+                    ui.row()
+                        .px(5.0)
+                        .py(1.0)
+                        .rounded(self.theme.radii.control)
+                        .bg(segal_cpui::tint_over(self.theme.palette.primary.alpha(0.14), self.theme.palette.surface))
+                        .children(|ui| {
+                            ui.text(pill)
+                                .text_size(self.theme.typography.description)
+                                .text_color(self.theme.palette.primary);
+                        });
+                }
+                if let Some(tip) = hint {
+                    crate::resources_page::info(ui, self.theme, label, tip);
+                }
+            });
             if let Some(sub) = subtitle {
                 ui.text(sub)
                     .w_fill()
@@ -172,25 +193,48 @@ impl<'a> InspectorRowLayout<'a> {
         });
     }
 
-    /// Whether a control of the full column leaves too little of a panel for the words beside it:
-    /// the panel keeps its width while the text grows.
-    pub fn stacks_in(&self, panel_width: f32) -> bool {
-        panel_width - self.control_col_width - self.theme.spacing.small * 4.0 < self.theme.typography.body * 8.0
+    pub fn control_row_with_hint(
+        &self,
+        ui: &mut Ui<'_>,
+        label: &str,
+        badge: Option<&str>,
+        hint: Option<&str>,
+        subtitle: Option<&str>,
+        control: impl FnOnce(&mut Ui<'_>),
+    ) {
+        ui.row()
+            .w_fill()
+            .min_h(self.row_min_height)
+            .py(4.0)
+            .gap(self.theme.spacing.small)
+            .items_center()
+            .children(|ui| {
+                self.words_with_hint(ui, label, badge, hint, subtitle);
+                control(ui);
+            });
     }
 
-    /// [`control_row`](Self::control_row) with the control under the words, at its right edge.
-    pub fn stacked_row(&self, ui: &mut Ui<'_>, label: &str, subtitle: Option<&str>, control: impl FnOnce(&mut Ui<'_>)) {
+    pub fn stacked_row_with_hint(
+        &self,
+        ui: &mut Ui<'_>,
+        label: &str,
+        badge: Option<&str>,
+        hint: Option<&str>,
+        subtitle: Option<&str>,
+        control: impl FnOnce(&mut Ui<'_>),
+    ) {
         ui.column().w_fill().py(self.theme.spacing.xsmall).gap(self.theme.spacing.xsmall).children(|ui| {
-            self.words(ui, label, subtitle);
+            self.words_with_hint(ui, label, badge, hint, subtitle);
             ui.row().w_fill().justify_end().children(control);
         });
     }
 
-    /// Generic control row whose entire bar responds to clicks and hover when `clickable` is true.
-    pub fn clickable_control_row<R>(
+    pub fn clickable_control_row_with_hint<R>(
         &self,
         ui: &mut Ui<'_>,
         label: &str,
+        badge: Option<&str>,
+        hint: Option<&str>,
         subtitle: Option<&str>,
         clickable: bool,
         control: impl FnOnce(&mut Ui<'_>) -> R,
@@ -211,13 +255,36 @@ impl<'a> InspectorRowLayout<'a> {
             row
         };
         let (result, row_resp) = row.children_with_response(|ui| {
-            self.words(ui, label, subtitle);
+            self.words_with_hint(ui, label, badge, hint, subtitle);
             control(ui)
         });
         if clickable && row_resp.hovered() {
             ui.set_cursor(cpui::CursorIcon::Pointer);
         }
         (result, row_resp)
+    }
+
+    /// Whether a control of the full column leaves too little of a panel for the words beside it:
+    /// the panel keeps its width while the text grows.
+    pub fn stacks_in(&self, panel_width: f32) -> bool {
+        panel_width - self.control_col_width - self.theme.spacing.small * 4.0 < self.theme.typography.body * 8.0
+    }
+
+    /// [`control_row`](Self::control_row) with the control under the words, at its right edge.
+    pub fn stacked_row(&self, ui: &mut Ui<'_>, label: &str, subtitle: Option<&str>, control: impl FnOnce(&mut Ui<'_>)) {
+        self.stacked_row_with_hint(ui, label, None, None, subtitle, control);
+    }
+
+    /// Generic control row whose entire bar responds to clicks and hover when `clickable` is true.
+    pub fn clickable_control_row<R>(
+        &self,
+        ui: &mut Ui<'_>,
+        label: &str,
+        subtitle: Option<&str>,
+        clickable: bool,
+        control: impl FnOnce(&mut Ui<'_>) -> R,
+    ) -> (R, Response) {
+        self.clickable_control_row_with_hint(ui, label, None, None, subtitle, clickable, control)
     }
 
     /// Single-line toggle row with the switch flush to the right control column. Clicking anywhere
@@ -639,19 +706,15 @@ pub(super) fn show_inspector(
                         kind_tile(ui, theme, &meta.kind, 36., scale);
                     }
                     segal_cpui::view!(ui, theme, {
-                        <col class="w-full gap-[2.0]">
+                        <row class="w-full items-center gap-xs">
                             {
                                 ui.text(&heading_name)
                                     .text_size(theme.typography.subheading)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .w_fill();
+                                    .font_weight(FontWeight::SEMIBOLD);
                                 let sub = kind_description(&meta.kind);
-                                ui.text(&sub)
-                                    .text_size(theme.typography.description)
-                                    .text_color(theme.palette.secondary_text)
-                                    .w_fill();
+                                crate::resources_page::info(ui, theme, &heading_name, &sub);
                             }
-                        </col>
+                        </row>
                     });
                     let mut node_on = meta.enabled;
                     let toggle_resp = scaled_switch(
@@ -802,7 +865,7 @@ pub(super) fn show_inspector(
                                 file_section(ui, &rows, project, meta, can_edit, &mut action);
                                 layout_section(ui, &rows, node, meta, can_edit, &mut action);
                                 if !tall {
-                                    commands(ui, theme, meta, unlocked, &mut action);
+                                    commands(ui, theme, meta, unlocked, &mut settings.state.delete_armed, &mut action);
                                 }
                             });
                     });
@@ -812,7 +875,7 @@ pub(super) fn show_inspector(
             }
             if tall && resolved {
                 rows.divider(ui);
-                commands(ui, theme, meta, unlocked, &mut action);
+                commands(ui, theme, meta, unlocked, &mut settings.state.delete_armed, &mut action);
             }
         }));
 
@@ -830,15 +893,18 @@ fn guard_notice(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &str) {
         _ => return,
     };
     if kind == "core.chatbox" {
+        let notice = words.to_string();
         segal_cpui::view!(ui, theme, {
-            <row class="gap-xs">
+            <row class="w-full items-center flex-wrap gap-xs">
                 {
                     for label in [ng::CONFIRM_FIXED, ng::FILTER_FIXED] {
                         segal_cpui::components::state_chip(ui, theme, &label.to_string(), ReadoutTone::Info);
                     }
+                    crate::resources_page::info(ui, theme, &ng::CONFIRM_FIXED.to_string(), &notice);
                 }
             </row>
         });
+        return;
     }
     segal_cpui::view!(ui, theme, {
         <status_readout tone={tone} message={&words.to_string()} />
@@ -865,11 +931,15 @@ fn screen_region_section(
     let saved_bounds = node.map_or((0, 0, 1000, 1000), GraphNode::screen_region_permille);
 
     // 1. Interactive region picker + quick region presets.
-    rows.section(ui, &ng::settings::REGION_PICKER_SECTION.to_string(), |ui| {
-        ui.text(ng::settings::REGION_PICKER_HINT.to_string())
-            .w_fill()
-            .text_size(theme.typography.description)
-            .text_color(theme.palette.secondary_text);
+    let region_title = ng::settings::REGION_PICKER_SECTION.to_string();
+    let region_hint = ng::settings::REGION_PICKER_HINT.to_string();
+    rows.section_with_header(
+        ui,
+        &region_title,
+        |ui| {
+            crate::resources_page::info(ui, theme, &region_title, &region_hint);
+        },
+        |ui| {
 
         let active_drag = state
             .region_drag
@@ -1336,14 +1406,16 @@ fn delay_pairing_section(
 ) {
     if meta.kind == AUDIO_DELAY_KIND {
         let paired_caption = project.graph.nodes.iter().find(|n| n.kind == CAPTION_DELAY_KIND);
-        rows.section(ui, &ng::settings::DELAY_PAIRING_SECTION.to_string(), |ui| {
-            segal_cpui::view!(ui, theme, {
-                <col class="w-full py-xs">
-                    <status_readout tone={ReadoutTone::Info} message={&ng::settings::DELAY_PAIRING_AUDIO_GUIDE.to_string()} />
-                </col>
-            });
+        let section_title = ng::settings::DELAY_PAIRING_SECTION.to_string();
+        let guide = ng::settings::DELAY_PAIRING_AUDIO_GUIDE.to_string();
+        rows.section_with_header(
+            ui,
+            &section_title,
+            |ui| {
+                crate::resources_page::info(ui, theme, &section_title, &guide);
+            },
+            |ui| {
             if let Some(cap) = paired_caption {
-                rows.divider(ui);
                 let caption_secs = format!("{:.1}", cap.caption_delay_ms() as f64 / 1000.0);
                 let audio_ms = node.map_or(0, GraphNode::audio_delay_ms);
                 let summary = tr!(
@@ -1378,14 +1450,15 @@ fn delay_pairing_section(
     let paired_audio = project.graph.nodes.iter().find(|n| n.kind == AUDIO_DELAY_KIND);
     let current_audio_ms = paired_audio.map(GraphNode::audio_delay_ms);
 
-    rows.section(ui, &ng::settings::DELAY_PAIRING_SECTION.to_string(), |ui| {
-        segal_cpui::view!(ui, theme, {
-            <col class="w-full py-xs">
-                <status_readout tone={ReadoutTone::Info} message={&ng::settings::DELAY_PAIRING_GUIDE.to_string()} />
-            </col>
-        });
-
-        rows.divider(ui);
+    let section_title = ng::settings::DELAY_PAIRING_SECTION.to_string();
+    let guide = ng::settings::DELAY_PAIRING_GUIDE.to_string();
+    rows.section_with_header(
+        ui,
+        &section_title,
+        |ui| {
+            crate::resources_page::info(ui, theme, &section_title, &guide);
+        },
+        |ui| {
         let caption_secs = format!("{:.1}", current_caption_ms as f64 / 1000.0);
         if let Some(audio_node) = paired_audio {
             let summary = tr!(
@@ -1562,26 +1635,75 @@ fn layout_section(ui: &mut Ui<'_>, rows: &InspectorRowLayout<'_>, node: Option<&
     });
 }
 
-/// The commands on the node: a copy (+36 px, starts off), a connection without a drag, and Delete.
-fn commands(ui: &mut Ui<'_>, theme: &SegalTheme, meta: &NodeMeta, unlocked: bool, action: &mut Option<InspectorAction>) {
+/// Footer icon-only commands on the node: Duplicate, Connect, and 2-step 5s inline Delete (Decision 692 #1).
+fn commands(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    meta: &NodeMeta,
+    unlocked: bool,
+    delete_armed: &mut Option<(String, std::time::Instant)>,
+    action: &mut Option<InspectorAction>,
+) {
+    let now = ui.input().time.unwrap_or_else(std::time::Instant::now);
+    let armed = delete_armed.as_ref().and_then(|(id, since)| {
+        if id == &meta.id && unlocked {
+            crate::settings::stop_question::armed_progress(now, *since, theme.motion.reduced)
+        } else {
+            None
+        }
+    });
+    if armed.is_none() && delete_armed.as_ref().is_some_and(|(id, _)| id == &meta.id || !unlocked) {
+        *delete_armed = None;
+    }
+    if armed.is_some() && ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
+        *delete_armed = None;
+        ui.request_repaint();
+    }
+    if let Some(progress) = armed {
+        ui.request_repaint_after(progress.next_repaint);
+    }
+
     segal_cpui::view!(ui, theme, {
         <row class="w-full gap-sm items-center">
             {
-                let copy = ui.button(tr!(ng::stage2::INSPECTOR_DUPLICATE_NODE)).small().outline().disabled(!unlocked);
+                let duplicate = ng::stage2::INSPECTOR_DUPLICATE_NODE.to_string();
+                let copy = ui.button("").icon(IconName::Copy).icon_only().small().outline().disabled(!unlocked)
+                    .aria_label(&duplicate).tooltip(&duplicate).response();
                 if copy.clicked() && unlocked {
+                    *delete_armed = None;
                     *action = Some(InspectorAction::DuplicateNode(meta.id.clone()));
                 }
                 let connect = ng::stage2::KEYBOARD_WIRE_BUTTON.to_string();
                 if ui.button("").icon(IconName::Link).icon_only().small().outline().disabled(!unlocked)
                     .aria_label(&connect).tooltip(&connect).clicked() && unlocked {
+                    *delete_armed = None;
                     *action = Some(InspectorAction::Connect(meta.id.clone()));
                 }
                 ui.column().w_fill().children(|_| {});
-                let delete = ui.with_theme(danger_theme(&ui.theme(), theme), |ui| {
-                    ui.button(tr!(ng::stage2::INSPECTOR_DELETE_NODE)).small().outline().disabled(!unlocked).response()
-                });
-                if delete.clicked() && unlocked {
-                    *action = Some(InspectorAction::DeleteNode(meta.id.clone()));
+                let delete_label = ng::stage2::INSPECTOR_DELETE_NODE.to_string();
+                if let Some(progress) = armed {
+                    let hint = ng::stage2::INSPECTOR_DELETE_CONFIRM_HINT.to_string();
+                    let confirm = crate::confirm::armed_button(ui, theme, &delete_label, Some(&hint), progress.remaining, true);
+                    if confirm.clicked() && unlocked && progress.confirmable {
+                        *delete_armed = None;
+                        *action = Some(InspectorAction::DeleteNode(meta.id.clone()));
+                    }
+                } else {
+                    let delete = ui.with_theme(danger_theme(&ui.theme(), theme), |ui| {
+                        ui.button("")
+                            .icon(IconName::Trash)
+                            .icon_only()
+                            .small()
+                            .outline()
+                            .disabled(!unlocked)
+                            .aria_label(&delete_label)
+                            .tooltip(&delete_label)
+                            .response()
+                    });
+                    if delete.clicked() && unlocked {
+                        *delete_armed = Some((meta.id.clone(), now));
+                        ui.request_repaint();
+                    }
                 }
             }
         </row>
@@ -1948,8 +2070,16 @@ mod tests {
             .iter()
             .filter_map(|(_, n)| n.value().or(n.label()).map(str::to_owned))
             .collect();
+        let descriptions: Vec<String> = tree
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.description().map(str::to_owned))
+            .collect();
         assert!(texts.iter().any(|t| t == &ng::settings::DELAY_PAIRING_SECTION.to_string()), "missing pairing section: {texts:?}");
-        assert!(texts.iter().any(|t| t == &ng::settings::DELAY_PAIRING_GUIDE.to_string()), "missing pairing guide: {texts:?}");
+        assert!(
+            descriptions.iter().any(|d| d == &ng::settings::DELAY_PAIRING_GUIDE.to_string()),
+            "pairing guide should live in the section info tooltip: {descriptions:?}"
+        );
 
         let target_label = format!(
             "{}: {}",
@@ -1977,12 +2107,43 @@ mod tests {
         assert_eq!(
             app.action,
             Some(InspectorAction::ApplyDelayPreset {
-                caption_node_id: cap_id,
+                caption_node_id: cap_id.clone(),
                 caption_delay_ms: 0,
                 audio_delay_ms: 300,
                 ensure_audio_delay_node: true,
             })
         );
+
+        // First click on the Delete icon arms 5-second inline confirmation without deleting.
+        app.action = None;
+        let del_label = ng::stage2::INSPECTOR_DELETE_NODE.to_string();
+        let del_btn = ctx
+            .accessibility()
+            .nodes
+            .into_iter()
+            .find(|(_, n)| n.role() == Role::Button && n.label() == Some(del_label.as_str()))
+            .expect("delete icon button");
+        let b = del_btn.1.bounds().expect("delete bounds");
+        let (dx, dy) = (((b.x0 + b.x1) * 0.5) as f32, ((b.y0 + b.y1) * 0.5) as f32);
+        let t0 = std::time::Instant::now();
+        ctx.input.time = Some(t0);
+        ctx.input.pointer = Some((dx, dy));
+        ctx.input.pressed = true;
+        ctx.input.down = true;
+        let _ = ctx.frame(&mut target, &mut app);
+        ctx.input.pressed = false;
+        ctx.input.down = false;
+        ctx.input.released = true;
+        let _ = ctx.frame(&mut target, &mut app);
+        ctx.input.released = false;
+        let _ = ctx.frame(&mut target, &mut app);
+        assert_eq!(app.action, None, "first click must arm without deleting");
+        assert!(app.settings.delete_armed.is_some(), "delete should now be armed");
+        // Waiting past 5 seconds cancels without deleting.
+        ctx.input.time = Some(t0 + std::time::Duration::from_secs(6));
+        let _ = ctx.frame(&mut target, &mut app);
+        assert_eq!(app.action, None);
+        assert!(app.settings.delete_armed.is_none(), "armed delete must expire after 5 seconds");
     }
 
     #[test]
