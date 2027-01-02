@@ -98,50 +98,199 @@ fn displayed_keys<'a>(status: &'a ShortcutStatus, action: &str, requested: Vec<&
 }
 
 fn shortcut_row(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, keys: &[&str]) {
-    ui.row().w_fill().items_center().gap(theme.spacing.medium).children(|ui| {
-        ui.text(label).w_fill();
-        if keys.is_empty() {
-            ui.text(text::UNASSIGNED_PLACEHOLDER.to_string()).text_color(theme.palette.secondary_text);
-        } else {
-            segal_cpui::kbd(ui, theme, keys);
-        }
-    });
+    let assigned = !keys.is_empty();
+    let p = theme.palette;
+    let scale = theme.ui_scaling_percent as f32 / 100.0;
+    ui.row()
+        .w_fill()
+        .min_h((40.0 * scale).round())
+        .items_center()
+        .gap(theme.spacing.large)
+        .py(theme.spacing.small)
+        .children(|ui| {
+            let name = ui.text(label).w_fill().text_size(theme.typography.body);
+            if assigned {
+                name.font_weight(cpui::FontWeight::SEMIBOLD).text_color(p.text);
+                segal_cpui::kbd(ui, theme, keys);
+            } else {
+                // Keep unassigned rows clearly legible while quieter than assigned shortcuts.
+                name.text_color(p.secondary_text);
+                ui.text(text::UNASSIGNED_PLACEHOLDER.to_string())
+                    .text_size(theme.typography.description)
+                    .text_color(p.description_text);
+            }
+        });
 }
 
 impl HotkeysPage {
-    /// Reading the list neither enters recording mode nor pauses global shortcuts.
-    pub(crate) fn show_list(&self, ui: &mut Ui<'_>, theme: &SegalTheme, config: &Config, hotkeys: &dyn HotkeyService) {
+    fn collect_list_sections(&self, config: &Config, hotkeys: &dyn HotkeyService) -> Vec<(String, Vec<(String, Vec<String>)>)> {
+        use astarot_i18n::keys::node_graph::sidebar;
         let status = hotkeys.desktop().map(|desktop| desktop.status()).unwrap_or_default();
         let bindings = config.hotkey_bindings();
         let served = served_actions(config);
-        let heading = |ui: &mut Ui<'_>, title: String| {
-            ui.text(&title).font_semibold().text_size(theme.typography.readout)
-                .text_color(theme.palette.secondary_text)
-                .aria_role(cpui::accesskit::Role::Heading).aria_label(&title);
-        };
+
+        let mut sections: Vec<(String, Vec<(String, Vec<String>)>)> = Vec::new();
         for (title, actions) in list_groups() {
-            let mut visible = actions.iter().filter(|action| served.contains(action)).peekable();
-            if visible.peek().is_none() {
-                continue;
+            let rows: Vec<(String, Vec<String>)> = actions
+                .iter()
+                .filter(|action| served.contains(action))
+                .map(|action| {
+                    let saved = saved_keys(&bindings, action).unwrap_or_default();
+                    let shown: Vec<String> = displayed_keys(&status, action, saved.iter().map(String::as_str).collect())
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect();
+                    (action_label(action), shown)
+                })
+                .collect();
+            if !rows.is_empty() {
+                sections.push((title.to_string(), rows));
             }
-            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                heading(ui, title.to_string());
-                for action in visible {
-                    let keys = saved_keys(&bindings, action).unwrap_or_default();
-                    shortcut_row(ui, theme, &action_label(action), &displayed_keys(&status, action, keys.iter().map(String::as_str).collect()));
-                }
-            });
         }
         if !self.workflow.is_empty() {
-            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                heading(ui, astarot_i18n::keys::node_graph::sidebar::WORKFLOWS.to_string());
-                for binding in &self.workflow {
-                    let label = self.workflow_labels.get(&binding.id.0).map_or_else(|| action_label(&binding.id.0),
-                        |name| format!("{} · {name}", action_label(&binding.id.0)));
-                    shortcut_row(ui, theme, &label, &displayed_keys(&status, &binding.id.0, binding.accelerator.split('+').collect()));
+            let rows: Vec<(String, Vec<String>)> = self
+                .workflow
+                .iter()
+                .map(|binding| {
+                    let label = self.workflow_labels.get(&binding.id.0).map_or_else(
+                        || action_label(&binding.id.0),
+                        |name| format!("{} · {name}", action_label(&binding.id.0)),
+                    );
+                    let shown: Vec<String> = displayed_keys(&status, &binding.id.0, binding.accelerator.split('+').collect())
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect();
+                    (label, shown)
+                })
+                .collect();
+            sections.push((sidebar::WORKFLOWS.to_string(), rows));
+        }
+        sections
+    }
+
+    /// Pinned header toolbar for the read-only Hotkeys modal: assigned count pill, assigned-only
+    /// filter switch, and Edit hotkeys button. Returns `true` when Edit hotkeys is clicked.
+    pub(crate) fn show_list_toolbar(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, config: &Config, hotkeys: &dyn HotkeyService) -> bool {
+        use astarot_i18n::keys::node_graph::sidebar;
+        let sections = self.collect_list_sections(config, hotkeys);
+        let total: usize = sections.iter().map(|(_, rows)| rows.len()).sum();
+        let assigned: usize = sections.iter().flat_map(|(_, rows)| rows.iter()).filter(|(_, keys)| !keys.is_empty()).count();
+
+        let mut edit_clicked = false;
+        let toggle_label = sidebar::HOTKEYS_ASSIGNED_ONLY.to_string();
+        ui.row().w_fill().items_center().flex_wrap().gap(theme.spacing.small).children(|ui| {
+            let count_text = tr!(sidebar::HOTKEYS_ASSIGNED_COUNT, assigned = assigned, total = total).to_string();
+            ui.row()
+                .px(theme.spacing.small)
+                .py(3.0)
+                .rounded(theme.radii.control)
+                .bg(theme.palette.surface)
+                .border(1.0, theme.palette.border.alpha(0.6))
+                .children(|ui| {
+                    ui.text(&count_text)
+                        .tabular_nums(true)
+                        .text_size(theme.typography.description)
+                        .text_color(theme.palette.text)
+                        .aria_role(cpui::accesskit::Role::Status)
+                        .aria_label(&count_text);
+                });
+            ui.column().w_fill().children(|_| {});
+            let (mut sw_resp, row_resp) = ui.row().items_center().gap(theme.spacing.small).children_with_response(|ui| {
+                ui.text(&toggle_label).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                segal_cpui::scaled_switch(
+                    ui,
+                    theme,
+                    &mut self.list_assigned_only,
+                    "",
+                    segal_cpui::SwitchOptions { name: Some(&toggle_label), ..segal_cpui::SwitchOptions::default() },
+                )
+            });
+            if !sw_resp.changed() && row_resp.clicked() {
+                self.list_assigned_only = !self.list_assigned_only;
+                sw_resp.mark_changed();
+                ui.focus(&sw_resp);
+                ui.request_repaint();
+            }
+            if ui.button(sidebar::EDIT_HOTKEYS.to_string()).icon(IconName::Settings).outline().small().clicked() {
+                edit_clicked = true;
+            }
+        });
+        edit_clicked
+    }
+
+    /// Scrollable category cards for the read-only Hotkeys modal. Category headings sit outside
+    /// their bordered surface cards (matching Settings groups) with row dividers and generous
+    /// row height for fast scanning.
+    pub(crate) fn show_list_body(&self, ui: &mut Ui<'_>, theme: &SegalTheme, config: &Config, hotkeys: &dyn HotkeyService) {
+        use astarot_i18n::keys::node_graph::sidebar;
+        let sections = self.collect_list_sections(config, hotkeys);
+        let p = theme.palette;
+
+        let mut shown_any = false;
+        ui.column().w_fill().gap(theme.spacing.large).children(|ui| {
+            for (title, rows) in &sections {
+                let visible: Vec<&(String, Vec<String>)> = rows
+                    .iter()
+                    .filter(|(_, keys)| !self.list_assigned_only || !keys.is_empty())
+                    .collect();
+                if visible.is_empty() {
+                    continue;
                 }
+                shown_any = true;
+                let section_assigned = rows.iter().filter(|(_, keys)| !keys.is_empty()).count();
+                ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+                    ui.row().w_fill().items_center().px(theme.spacing.xsmall).gap(theme.spacing.small).children(|ui| {
+                        ui.text(title)
+                            .w_fill()
+                            .font_semibold()
+                            .text_size(theme.typography.subheading)
+                            .text_color(p.secondary_text)
+                            .aria_role(cpui::accesskit::Role::Heading)
+                            .aria_label(title);
+                        let badge = format!("{section_assigned} / {}", rows.len());
+                        ui.text(&badge)
+                            .tabular_nums(true)
+                            .text_size(theme.typography.description)
+                            .text_color(if section_assigned > 0 { p.primary } else { p.description_text });
+                    });
+                    ui.column()
+                        .w_fill()
+                        .px(theme.spacing.medium)
+                        .py(theme.spacing.xsmall)
+                        .bg(p.surface)
+                        .border(1.0, p.border.alpha(0.6))
+                        .rounded(theme.radii.group)
+                        .children(|ui| {
+                            for (idx, (label, keys)) in visible.iter().enumerate() {
+                                if idx > 0 {
+                                    ui.canvas(cpui::Sizing::FILL, 1.0).paint(|painter| {
+                                        let (w, h) = painter.size();
+                                        painter.rect(cpui::Rect::new(0.0, 0.0, w, h), p.border.alpha(0.35));
+                                    });
+                                }
+                                let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+                                shortcut_row(ui, theme, label, &key_refs);
+                            }
+                        });
+                });
+            }
+        });
+        if !shown_any {
+            ui.column().w_fill().py(theme.spacing.large).items_center().children(|ui| {
+                ui.text(sidebar::HOTKEYS_NONE_ASSIGNED.to_string())
+                    .text_size(theme.typography.body)
+                    .text_color(p.secondary_text);
             });
         }
+    }
+
+    /// Reading the list neither enters recording mode nor pauses global shortcuts.
+    /// Returns `true` when the user clicks the Edit hotkeys button in the modal header.
+    #[cfg(test)]
+    pub(crate) fn show_list(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, config: &Config, hotkeys: &dyn HotkeyService) -> bool {
+        let edit_clicked = self.show_list_toolbar(ui, theme, config, hotkeys);
+        self.show_list_body(ui, theme, config, hotkeys);
+        edit_clicked
     }
 }
 
@@ -475,6 +624,8 @@ pub struct HotkeysPage {
     newly_unbound: Vec<UnboundHotkey>,
     /// The button that opens Quick Chat was pressed: its host opens the window.
     open_quick_chat: bool,
+    /// Filter toggle in the read-only Hotkeys modal: default false shows all with unassigned dimmed.
+    list_assigned_only: bool,
 }
 
 impl HotkeysPage {
@@ -1270,5 +1421,85 @@ mod tests {
         assert_eq!(action_label(QUICK_CHAT), "Open quick chat");
         assert_eq!(action_label("toggle_translation"), "Toggle Translation");
         assert_eq!(action_label("toggle_rvc"), "Toggle Voice changer (RVC)");
+    }
+
+    #[test]
+    fn hotkey_list_shows_hierarchy_and_filters_assigned_only() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let env = astarot_core::config::Environment {
+            version: "0.13.0-test".to_string(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: astarot_core::config::Platform::current(),
+            compute_devices: vec![astarot_core::config::Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let config = Config::open_with(env, astarot_core::config::secrets::MemoryStore::new());
+        config.write_json(keys::HOTKEYS, json!({ "open_quick_chat": ["Ctrl", "Shift", "Q"] })).unwrap();
+        let platform = astarot_platform::Platform::noop("0.13.0-test", true);
+        let theme = SegalTheme::default();
+        let font_set = segal_cpui::FontConfig::default().to_cpui_font_set();
+        let mut target = cpui::Offscreen::with_fonts(960.0, 760.0, 1.0, &font_set).expect("offscreen");
+        let mut ctx = cpui::Context::new(theme.to_cpui_theme());
+
+        struct Harness {
+            page: HotkeysPage,
+            theme: SegalTheme,
+            config: std::sync::Arc<Config>,
+            platform: astarot_platform::Platform,
+        }
+        impl cpui::App for Harness {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                ui.column().fill().p(self.theme.spacing.medium).gap(self.theme.spacing.medium).bg(self.theme.palette.canvas).children(|ui| {
+                    ui.scroll().fill().children(|ui| {
+                        ui.column().w_fill().gap(self.theme.spacing.medium).children(|ui| {
+                            let _ = self.page.show_list(ui, &self.theme, &self.config, self.platform.hotkeys.as_ref());
+                        });
+                    });
+                });
+            }
+        }
+        let mut app = Harness { page: HotkeysPage::new(), theme, config, platform };
+        let _ = ctx.frame(&mut target, &mut app);
+        let texts_all: Vec<String> = ctx
+            .accessibility()
+            .nodes
+            .into_iter()
+            .filter_map(|(_, n)| n.label().or_else(|| n.value()).map(str::to_owned))
+            .collect();
+        assert!(texts_all.iter().any(|t| t.contains("割当済み 1 /")), "expected assigned count badge, got {texts_all:?}");
+        assert!(texts_all.iter().any(|t| t == "停止とミュート"));
+        assert!(texts_all.iter().any(|t| t == "入力の小窓"));
+
+        let save = |name: &str, target: &cpui::Offscreen| {
+            if let Ok(dir) = std::env::var("ASTAROT_UI_SHOT_DIR") {
+                let pic = target.snapshot();
+                let mut rgb = Vec::with_capacity((pic.width * pic.height * 3) as usize);
+                for &px in &pic.pixels {
+                    rgb.extend([(px >> 16) as u8, (px >> 8) as u8, px as u8]);
+                }
+                image::RgbImage::from_raw(pic.width, pic.height, rgb)
+                    .expect("rgb")
+                    .save(std::path::Path::new(&dir).join(name))
+                    .expect("save png");
+            }
+        };
+        save("hotkeys-all-after.png", &target);
+
+        app.page.list_assigned_only = true;
+        let _ = ctx.frame(&mut target, &mut app);
+        let texts_only: Vec<String> = ctx
+            .accessibility()
+            .nodes
+            .into_iter()
+            .filter_map(|(_, n)| n.label().or_else(|| n.value()).map(str::to_owned))
+            .collect();
+        assert!(!texts_only.iter().any(|t| t == "停止とミュート"), "empty categories should hide in assigned-only mode");
+        assert!(texts_only.iter().any(|t| t == "入力の小窓"), "assigned category stays visible");
+        assert!(!texts_only.iter().any(|t| t == "ウィンドウと機能の切り替え"), "empty categories should hide in assigned-only mode");
+        save("hotkeys-assigned-only-after.png", &target);
     }
 }

@@ -2442,15 +2442,9 @@ impl App for SettingsApp {
         if let (Some(dialog), Some(size)) = (sidebar_dialog, panel_size) {
             if !settings_dialog {
                 show_sidebar_dialog(ui, &theme, dialog, size, |ui| {
-                    if dialog == SidebarDialog::Hotkeys
-                        && ui.button(astarot_i18n::keys::node_graph::sidebar::EDIT_HOTKEYS.to_string()).outline().small().clicked()
-                    {
-                        let step = NodeGraphAction::OpenSettings(Some(PageId::Hotkeys));
-                        if self.node_graph.may_leave(step.clone()) {
-                            graph_actions.push(step);
-                        } else {
-                            ui.close_dialog(SIDEBAR_DIALOG);
-                        }
+                    let mut open_hotkeys_settings = false;
+                    if dialog == SidebarDialog::Hotkeys {
+                        open_hotkeys_settings = self.hotkeys_page.show_list_toolbar(ui, &theme, &self.config, self.platform.hotkeys.as_ref());
                     }
                     ui.stack().fill().children(|ui| {
                         let ((_, rows), area) = ui.scroll().fill().children_with_response(|ui| {
@@ -2479,12 +2473,22 @@ impl App for SettingsApp {
                                         }
                                     }
                                 }
-                                SidebarDialog::Hotkeys => self.hotkeys_page.show_list(ui, &theme, &self.config, self.platform.hotkeys.as_ref()),
+                                SidebarDialog::Hotkeys => {
+                                    self.hotkeys_page.show_list_body(ui, &theme, &self.config, self.platform.hotkeys.as_ref());
+                                }
                                 SidebarDialog::Settings => unreachable!(),
                             })
                         });
                         segal_cpui::setting_surface::scroll_edges(ui, theme.palette.canvas, &area, &rows);
                     });
+                    if open_hotkeys_settings {
+                        let step = NodeGraphAction::OpenSettings(Some(PageId::Hotkeys));
+                        if self.node_graph.may_leave(step.clone()) {
+                            graph_actions.push(step);
+                        } else {
+                            ui.close_dialog(SIDEBAR_DIALOG);
+                        }
+                    }
                 });
             }
             if !ui.is_dialog_open(SIDEBAR_DIALOG) {
