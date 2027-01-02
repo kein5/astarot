@@ -28,8 +28,6 @@ def digest(path):
 # The release files are named ASTAROT from 0.7.0 and were VRCT-VOX up to 0.6.x (ADR-014, 2.10).
 PREFIX = "ASTAROT"
 LEGACY_PREFIX = "VRCT-VOX"
-WINDOWS_PACKAGE = f"{PREFIX}.zip"
-WINDOWS_INSTALLER = f"{PREFIX}_setup.exe"
 LINUX_FORMATS = (".tar.gz", ".AppImage", ".deb", ".rpm")
 # Releases before this version also carry each file under its name up to 0.6.x: the same bytes,
 # with its line in SHA256SUMS (and .sha256 for Windows ZIPs), so that links such as
@@ -48,6 +46,14 @@ def needs_sidecar(platform, name):
     return platform == "windows" and name.endswith(".zip")
 
 
+def windows_files(version):
+    """Public ZIP and installer names, including the names of earlier releases."""
+    if version_core(version) < (0, 11, 0):
+        return f"{PREFIX}.zip", f"{PREFIX}_setup.exe"
+    stem = f"{PREFIX}-{version}-windows-x64"
+    return stem + ".zip", stem + "-setup.exe"
+
+
 def linux_stem(version):
     return f"{PREFIX}-{version}-linux-x64-release"
 
@@ -56,7 +62,7 @@ def release_files(platform, version):
     """The files a candidate of `platform` builds, under their names."""
     if platform == "windows":
         # One package for every PC (#288); up to 0.5 there was a CUDA package as well.
-        return {WINDOWS_PACKAGE, WINDOWS_INSTALLER}
+        return set(windows_files(version))
     if platform == "linux":
         # One package per architecture carries both speech.cpp builds (CPU and Vulkan), so the
         # names no longer name an engine variant.
@@ -64,13 +70,16 @@ def release_files(platform, version):
     raise ValueError("Unsupported candidate platform")
 
 
-def keeps_legacy_copies(version):
-    """Whether a release of `version` carries the copies. A prerelease goes with its release:
-    0.8.0-beta.1 carries none, as 0.8.0 does not."""
+def version_core(version):
+    """Compare a prerelease at the same threshold as its stable release."""
     core = re.match(r"([0-9]+)\.([0-9]+)\.([0-9]+)", version)
     if not core:
         raise ValueError("A semantic version is required")
-    return tuple(int(part) for part in core.groups()) < LEGACY_COPIES_UNTIL
+    return tuple(int(part) for part in core.groups())
+
+
+def keeps_legacy_copies(version):
+    return version_core(version) < LEGACY_COPIES_UNTIL
 
 
 def legacy_copies(platform, version):
@@ -116,13 +125,10 @@ def stage(output, assets, platform, commit, version):
     for asset in assets:
         if asset.is_symlink() or not asset.is_file() or asset.stat().st_size == 0:
             raise ValueError(f"Not a regular nonempty build output: {asset.name}")
-        # Tauri names the installer after the version; the release keeps one stable name.
-        name = (
-            WINDOWS_INSTALLER
-            if platform == "windows"
-            and asset.name == f"{PREFIX}_{version}_x64-setup.exe"
-            else asset.name
-        )
+        name = asset.name
+        if platform == "windows":
+            package, installer = windows_files(version)
+            name = {f"{PREFIX}.zip": package, f"{PREFIX}_{version}_x64-setup.exe": installer}.get(name, name)
         if name in mapping:
             raise ValueError("Duplicate candidate asset")
         mapping[name] = asset

@@ -62,9 +62,14 @@ OWN = tomllib.loads((ROOT / "native/app/Cargo.toml").read_text(encoding="utf-8")
 
 
 def package_name(version):
-    """The package's name in the release of `version`. The installer's own release has the new
-    name whatever its number: that is how this code builds it."""
-    return OLD_PACKAGE if version != OWN and re.fullmatch(r"0\.[0-6]\..+", version) else PACKAGE
+    """The remote package name. Fault fixtures have unversioned names."""
+    # NSIS uses the current naming scheme for its own build, even on a development branch.
+    if version != OWN:
+        if re.fullmatch(r"0\.[0-6]\..+", version):
+            return OLD_PACKAGE
+        if "." not in version or re.fullmatch(r"0\.([7-9]|10)\..+", version):
+            return PACKAGE
+    return f"ASTAROT-{version}-windows-x64.zip"
 
 
 def payload_files(version):
@@ -548,7 +553,7 @@ def silent_scenarios(installer, work, server):
     with server.request_lock:
         fetched = [request["path"] for request in server.requests if request["path"].startswith(f"/v{OWN}/")]
     assert fetched and not any(path.endswith(".sha256") for path in fetched), fetched
-    assert all(path.endswith("/" + PACKAGE) for path in fetched), fetched
+    assert all(path.endswith("/" + package_name(OWN)) for path in fetched), fetched
     assert installed_version() == OWN
     print("PASS own version checked against the built-in hash", flush=True)
 
