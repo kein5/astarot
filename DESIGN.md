@@ -373,11 +373,21 @@ Settings pages use five roles, and each must be recognizable without reading it.
 | Group title | 15px / 600, secondary text, above the group's ground | A group of settings |
 | Item label | 14px / 500, text color, wraps | The name of one setting |
 | General description | 12px / 400, description text; a hint after the label (see "Principles") | What a setting does, true on every PC |
-| Environment readout | 13px / 500, surface background, 3px left rule, 8px radius | What this PC and this session report now: GPU and memory, server state, download progress, model support |
+| Environment readout | 13px / 500, surface background, 1px hairline border (no left bar), 8px radius | What this PC and this session report now: GPU and memory, server state, download progress, model support |
 
 A group's rows share one rounded ground with no frame and no lines between them. Frames are kept for real units, such as one model.
 
-A readout states its condition in words. Its color repeats the words (active in the accent color, warning amber, failed red) and never replaces them.
+A readout states its condition in words. Its color repeats the words (active in the accent color, warning amber, failed red) and never replaces them. Do not use thick left-edge colored bars on readouts, status cards or callouts; distinguish states with words, icons and subtle surface borders.
+
+### Patterns beyond settings
+
+Screens outside Settings extend the same rules where narrow widths, consent text, time-limited actions or VR interaction apply (decided on 2027-01-02; real screens and the maintainer's latest decisions remain authoritative over this document):
+
+- **Narrow drawers (Type 7)**: When the label column is narrower than 200px (such as the 398px node detail drawer), move inline explanations into an info tooltip beside the label, state the source at the section heading with a per-row override pill only where changed, and place units inside numeric field suffixes.
+- **Consent dialogs (Type 8)**: Structure long consent dialogs in three layers: (1) a compact facts grid (size, license, host or memory estimate), (2) always-visible required terms, prohibitions, credit conditions and memory limits formatted with role-boundary line breaks inside a bordered surface card, and (3) technical details (benchmarks, converters, URLs, file hashes) inside the `Breakdown` fold.
+- **Immediate-action and VR surfaces (Type 9)**: Do not hide delivery failures behind a hover tooltip on compact or timed surfaces. Show the destination and short reason directly on one line (details in a tooltip where available). Place time-limited inline confirmation popovers above their button so they do not cover neighboring panels. On VR overlays, avoid relying on info tooltips; keep status text to a short single line or compact badge.
+- **Empty states and flow selectors (Type 10)**: An empty state shows a one-line heading, primary action buttons and at most one non-redundant hint line. Workflow template selectors show port-colored mini-node chains rather than truncated prose paths.
+- **Status badges and pills**: Keep badges, pills and heading-side status labels concise (up to 8–10 characters) and non-wrapping; place any fuller explanation in an adjacent info tooltip or a quiet single-line note underneath.
 
 ### Order of a page
 
@@ -872,11 +882,21 @@ Quick Chatは5秒たっても応答がなければ、編集に戻れることを
 | 群の題 | 15px / 600、副次の文字色、群の地の上 | 設定のまとまり |
 | 項目名 | 14px / 500、本文の色、折り返す | 1つの設定の名前 |
 | 一般的な説明 | 12px / 400、説明の文字色、項目名のあとのヒント（「原則」を参照） | 設定が何をするか。どのPCでも同じこと |
-| 環境の読み出し | 13px / 500、`surface`の地、左に3pxの線、角丸8px | このPCとこのセッションの今の状態。GPUとメモリ、サーバーの状態、取得の進み具合、モデルの対応 |
+| 環境の読み出し | 13px / 500、`surface`の地、周囲1pxの細い枠線（左の太い帯なし）、角丸8px | このPCとこのセッションの今の状態。GPUとメモリ、サーバーの状態、取得の進み具合、モデルの対応 |
 
 群の行は角を丸めた1つの地に載せ、枠も行のあいだの線も引きません。枠は1つのモデルのような実体のあるまとまりにだけ付けます。
 
-読み出しは状態を言葉で書きます。色はその言葉を繰り返すだけで（稼働中はアクセントの色、警告は琥珀色、失敗は赤）、言葉の代わりにはしません。
+読み出しは状態を言葉で書きます。色はその言葉を繰り返すだけで（稼働中はアクセントの色、警告は琥珀色、失敗は赤）、言葉の代わりにはしません。読み出しや注意枠に左端の太い色付きバーは使わず、言葉とアイコンと控えめな枠線で区別します。
+
+### 設定以外の画面の型
+
+設定ページ以外の画面では、狭い幅、長い同意文、時間制限のある操作、VRの操作に合わせて次の方針を加えます（2027-01-02の決定。正は実物の画面と保守担当者の最新の決定であり、この文書の位置づけは変わりません）。
+
+- **狭幅ドロワーの圧縮（型7）**: ノード詳細ドロワー（398px）などラベル列が200px未満の画面では、行ごとのインライン説明を項目名横の情報の印（ツールチップ）へ移します。共通設定の出所は見出し横と変更行だけの「個別」ピルで示し、単位は数値欄の末尾に寄せます。
+- **同意ダイアログの3層構造化（型8）**: 長い同意画面は、(1) 事実グリッド（容量・ライセンス・取得先・メモリ目安）、(2) 枠線付きカード内に常時表示する必須条件（利用規約・禁止用途・クレジット条件・VRAM要件・通信注意を役割ごとに改行）、(3) 「内訳」折りたたみ内の技術詳細（CER測定値・変換者・URL・ハッシュ）の3層に分けます。
+- **即時操作面とVR面の直表示（型9）**: 小さな画面や時間制限のある操作面では、送信失敗をホバー必須のツールチップだけに隠さず、出力先と短い理由を1行で直接示します（詳細はツールチップに置ける場合のみ併記）。時間制限のあるインライン確認ポップオーバーは他のパネルに被らない位置（ボタン直上）に出します。VRオーバーレイでは情報の印への依存を避け、短いバッジか1行の案内で完結させます。
+- **空状態とフロー選択（型10）**: 空状態は見出し1行、主行動ボタン、ボタンと重複しない1行ヒントまでに絞ります。テンプレート選択は長い経路文の省略を避け、ポート色のミニノード連鎖で配置を示します。
+- **バッジ・ピルの文字数上限**: バッジ、ピル、見出し右端の状態語は原則8〜10字以内・改行禁止とし、補足は隣接する情報の印または下段の控えめな1行案内へ分けます。
 
 ### ページの並び
 

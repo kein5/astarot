@@ -860,6 +860,50 @@ fn pressing_a_page_while_stop_all_is_armed_disarms_it_and_opens_the_page() {
 }
 
 #[test]
+fn armed_stop_name_plate_keeps_file_notice_and_confirm_hint_separate() {
+    let mut stage = Stage::new(&[]);
+    stage.turn(&[]);
+    let long_list = "止まるもの：文字起こし、翻訳、読み上げ、声質変換、対話AI、ダウンロード、サーバー、ファイルへの保存";
+    let file_notice = astarot_i18n::keys::io_flow::STOP_FILES_END.to_string();
+    let again_hint = astarot_i18n::keys::vr_pages::STOP_AGAIN_HINT.to_string();
+    stage.ui.launcher.armed_stop = Some(ArmedStopView {
+        remaining: 0.8,
+        confirmable: true,
+        next_repaint: Duration::from_millis(50),
+        targets: long_list.to_owned(),
+        file_notice: Some(file_notice.clone()),
+        hint: again_hint.clone(),
+        detail: format!("{long_list}\n{file_notice}\n{again_hint}"),
+    });
+    stage.ui.launcher_canvas.as_mut().expect("drawn").draw(&mut stage.ui.launcher, stage.now);
+    let nodes: Vec<(String, cpui::accesskit::Rect)> = stage
+        .ui
+        .launcher_canvas
+        .as_mut()
+        .expect("drawn")
+        .context()
+        .accessibility()
+        .nodes
+        .into_iter()
+        .filter_map(|(_, n)| {
+            (n.role() == Role::Label)
+                .then(|| Some((n.value().or(n.label())?.to_owned(), n.bounds()?)))
+                .flatten()
+        })
+        .collect();
+    for expected in [long_list, file_notice.as_str(), again_hint.as_str()] {
+        let (_, bounds) = nodes
+            .iter()
+            .find(|(text, _)| text == expected)
+            .unwrap_or_else(|| panic!("missing {expected:?} in {nodes:?}"));
+        assert!(
+            bounds.x0 >= 0.0 && bounds.x1 <= f64::from(launcher::SIZE.0) && bounds.y0 >= 0.0,
+            "{expected:?} clipped out of launcher bounds: {bounds:?}"
+        );
+    }
+}
+
+#[test]
 fn an_input_that_misses_something_says_what_on_the_page_of_the_notifications() {
     let mut stage = Stage::new(&[]);
     stage.know_the_inputs();
@@ -1130,7 +1174,7 @@ fn the_chat_is_turned_on_here_only_after_the_desktop_did_once() {
     stage.turn(&[]);
     assert_eq!((stage.page(), stage.io(Io::Chatbox).state), (Some(Page::Notices), IoState::Blocked));
     let words = stage.io(Io::Chatbox).words.clone();
-    assert!(words.starts_with("先にデスクトップで確認してください。設定の「VRChat」で「VRChatにメッセージを送信する」を"), "{words}");
+    assert!(words.starts_with("先にデスクトップで確認してください。\n設定の「VRChat」で「VRChatにメッセージを送信する」を"), "{words}");
     assert!(stage.notices()[0].says(&words));
     assert!(!sends(&mut stage) && !stage.ui.writes.has_pending(), "the core was not asked");
 
@@ -1156,7 +1200,7 @@ fn a_workflow_that_does_not_send_to_the_chat_says_what_to_do_about_it() {
     let mut neither = one_way.clone();
     neither.routes.get_mut("chat_chatbox").unwrap().on = false;
     let why = chat(&neither).unwrap_err();
-    assert!(why.starts_with("先にデスクトップで確認してください。ノードグラフで「VRChatチャット送信」を"), "{why}");
+    assert!(why.starts_with("先にデスクトップで確認してください。\nノードグラフで「VRChatチャット送信」を"), "{why}");
     // It was agreed to, and the node is off: that is how the workflow was made.
     for node in &mut neither.graph.nodes {
         node.confirm_consent();
@@ -1433,7 +1477,7 @@ fn the_captions_that_are_on_are_edited_first() {
 
 #[test]
 fn a_saved_workflow_says_that_it_keeps_its_language_preset_while_it_is_on() {
-    use astarot_i18n::keys::vr_pages::settings::PRESET_FIXED;
+    use astarot_i18n::keys::vr_pages::settings::{PRESET_FIXED, PRESET_FIXED_BADGE};
     let mut stage = Stage::open(&["配信用"]);
     let words = astarot_i18n::tr!(PRESET_FIXED, name = "配信用").to_string();
     stage.press(Page::Settings.name());
@@ -1446,7 +1490,7 @@ fn a_saved_workflow_says_that_it_keeps_its_language_preset_while_it_is_on() {
     stage.on_the_desktop(ProjectAction::StopAll);
     let saved = stage.saved("配信用");
     stage.on_the_desktop(ProjectAction::Apply(saved));
-    stage.until("the page says so", |stage| stage.reads(&words));
+    stage.until("the page says so", |stage| stage.reads(&words) && stage.reads(&PRESET_FIXED_BADGE.to_string()));
 }
 
 #[test]
