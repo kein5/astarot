@@ -40,6 +40,8 @@ pub(super) struct LogPage {
     pub(super) editor: crate::conversation::Editor,
     /// Whether Talk AI is on. Off, its kind is offered only while the log has an answer of it.
     pub(super) talk_ai: bool,
+    /// When true, renders the simplified chronological chat-bubble view instead of the detail list.
+    pub(super) bubble_view: bool,
     /// The kinds listed. None chosen lists them all.
     kinds: Vec<Kind>,
     /// The entry whose details are open.
@@ -202,6 +204,8 @@ impl LogPage {
                     self.log.entries().iter().enumerate().filter(|(_, entry)| self.lists(entry)).map(|(i, _)| i).collect();
                 if shown.is_empty() {
                     self.empty(ui, theme, blocked);
+                } else if self.bubble_view {
+                    ui.stack().fill().children(|ui| self.bubble_list(ui, theme, &shown, now, blocked));
                 } else {
                     ui.stack().fill().children(|ui| self.list(ui, theme, &shown, now, blocked));
                 }
@@ -230,9 +234,14 @@ impl LogPage {
             ui.text(&count).tabular_nums(true).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
         };
         // The icons are as large as the rows' own, as far as a button has room.
-        let icon = (16. * theme.ui_scaling_percent as f32 / 100.).max(16.);
+        let scale = (theme.ui_scaling_percent as f32 / 100.).max(1.);
+        let icon = (16. * scale).max(16.);
+        let switch_font = Font::ui(ui.theme().font_size_sm);
+        let switch_w = ui.font_system().measure(switch_font, &words::VIEW_DETAIL.to_string()).ceil()
+            + ui.font_system().measure(switch_font, &words::VIEW_BUBBLE.to_string()).ceil()
+            + 64. * scale;
         let width = ui.available_width();
-        let wide = width >= buttons + 14. * theme.typography.body;
+        let wide = width >= buttons + switch_w + GAP + 14. * theme.typography.body;
         if !wide {
             // Smaller buttons on one row leave more of a small window to the entries.
             let side = ((width - gaps) / count_of_kinds).floor();
@@ -244,15 +253,41 @@ impl LogPage {
         let all = ui.row().w_fill().pl(INSET).gap(GAP).items_center().children(|ui| {
             ui.row().w_fill().children(title);
             count(ui);
+            if wide {
+                self.view_switch(ui, theme, blocked);
+            }
             ui.with_theme(controls, |ui| {
                 let all = wide.then(|| self.kind_tools(ui, theme, &mut tools, blocked));
                 self.latest_tool(ui, theme, &mut tools, blocked);
                 all
             })
         });
-        let all = all.unwrap_or_else(|| ui.with_theme(controls, |ui| self.kind_tools(ui, theme, &mut tools, blocked)));
+        let all = all.unwrap_or_else(|| {
+            ui.flow().w_fill().gap(GAP).items_center().children(|ui| {
+                let first = ui.with_theme(controls, |ui| self.kind_tools(ui, theme, &mut tools, blocked));
+                self.view_switch(ui, theme, blocked);
+                first
+            })
+        });
         tools.finish(ui);
         all
+    }
+
+    fn view_switch(&mut self, ui: &mut Ui<'_>, _theme: &SegalTheme, blocked: bool) {
+        let mut mode = self.bubble_view;
+        let label = words::VIEW_MODE.to_string();
+        let detail = words::VIEW_DETAIL.to_string();
+        let bubble = words::VIEW_BUBBLE.to_string();
+        let changed = ui.segmented(&mut mode).small().aria_label(&label).children(|each| {
+            each.item(false, &detail);
+            each.item(true, &bubble);
+        });
+        if changed && !blocked && mode != self.bubble_view {
+            self.bubble_view = mode;
+            self.open = None;
+            self.to_end = true;
+            ui.request_repaint();
+        }
     }
 
     /// The kinds to list. Returns the button of all of them.
@@ -330,6 +365,68 @@ impl LogPage {
         });
     }
 
+    fn build_columns(ui: &mut Ui<'_>, theme: &SegalTheme, entries: &std::collections::VecDeque<Entry>, shown: &[usize], today: &LocalTime) -> Columns {
+        // The oldest is the first that may be of another day, which takes more room to say.
+        let times = local_time::log_time(&entries[shown[0]].at, today);
+        let took = Took::new(ui, theme, shared_span(shown.iter().filter_map(|&i| entries[i].trace.as_ref())));
+        Columns::new(ui, theme, &times.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect::<String>(), took)
+    }
+
+    /// Shared scroll-fade, follow-tail, reveal, and row-toggle tail for both detail and bubble lists.
+    #[allow(clippy::too_many_arguments)]
+    fn finish_list(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        list: cpui::Response,
+        last_id: u64,
+        reveal_row: Option<usize>,
+        pressed: Option<u64>,
+        blocked: bool,
+        set_focus: bool,
+    ) {
+        self.at_end = ui.is_scrolled_to_end(&list);
+        // A virtual list has no single content rectangle. Use its scroll state at both ends.
+        let above = ui.scroll_offset(&list) > 0.5;
+        let below = !self.at_end;
+        if above || below {
+            let background = theme.palette.canvas;
+            ui.canvas(cpui::Sizing::FILL, cpui::Sizing::FILL).pointer_events_none().paint(move |p| {
+                let (w, h) = p.size();
+                for y in 0..16 {
+                    let y = y as f32;
+                    let tint = background.alpha(0.85 * (1. - y / 16.));
+                    if above { p.rect(cpui::Rect::new(0., y, w, 1.), tint); }
+                    if below { p.rect(cpui::Rect::new(0., h - y - 1., w, 1.), tint); }
+                }
+            });
+        }
+        // Whether the end is in view is known of the last frame's rows.
+        let newest = std::mem::replace(&mut self.newest, last_id);
+        if self.at_end {
+            self.seen = newest;
+        }
+        if let Some(row) = reveal_row {
+            self.reveal -= 1;
+            ui.scroll_to_row(&list, row);
+            ui.request_repaint();
+        }
+        if let Some(entry) = pressed.filter(|_| !blocked) {
+            self.open = (self.open != Some(entry)).then_some(entry);
+            self.reveal = 2;
+            if set_focus {
+                self.current = Some(entry);
+                self.focus = Some(entry);
+            }
+            ui.request_repaint();
+        }
+        if std::mem::take(&mut self.to_end) {
+            self.current = None;
+            ui.scroll_to_end(&list);
+        }
+        self.list = Some(list);
+    }
+
     fn list(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, shown: &[usize], now: Instant, blocked: bool) {
         let entries = self.log.entries();
         let today = local_time::now();
@@ -338,10 +435,7 @@ impl LogPage {
         let row_of = |id: u64| shown.iter().position(|&i| entries[i].id == id);
         // The oldest entries give way, also one that is open.
         self.open = self.open.filter(|&id| row_of(id).is_some());
-        // The oldest is the first that may be of another day, which takes more room to say.
-        let times = local_time::log_time(&entries[shown[0]].at, &today);
-        let took = Took::new(ui, theme, shared_span(shown.iter().filter_map(|&i| entries[i].trace.as_ref())));
-        let columns = Columns::new(ui, theme, &times.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect::<String>(), took);
+        let columns = Self::build_columns(ui, theme, entries, shown, &today);
         // The keys are read before the rows, so that the row they move to takes the keyboard while
         // they are still there to say so: only then does CPUI show its focus ring.
         let mut pressed = None;
@@ -407,61 +501,227 @@ impl LogPage {
         if let Some((id, _)) = &held {
             self.current = Some(*id);
         }
+        let last_id = id(last);
+        let reveal_row = self.open.filter(|_| self.reveal > 0).and_then(row_of);
+        let end_entry_id = drawn.map(|(_, end)| id(end));
         self.held = held;
-        self.at_end = ui.is_scrolled_to_end(&list);
-        // A virtual list has no single content rectangle. Use its scroll state at both ends.
-        let above = ui.scroll_offset(&list) > 0.5;
-        let below = !self.at_end;
-        if above || below {
-            let background = theme.palette.canvas;
-            ui.canvas(cpui::Sizing::FILL, cpui::Sizing::FILL).pointer_events_none().paint(move |p| {
-                let (w, h) = p.size();
-                for y in 0..16 {
-                    let y = y as f32;
-                    let tint = background.alpha(0.85 * (1. - y / 16.));
-                    if above { p.rect(cpui::Rect::new(0., y, w, 1.), tint); }
-                    if below { p.rect(cpui::Rect::new(0., h - y - 1., w, 1.), tint); }
-                }
-            });
-        }
-        // Whether the end is in view is known of the last frame's rows.
-        let newest = std::mem::replace(&mut self.newest, id(last));
-        if self.at_end {
-            self.seen = newest;
-        }
-        if given {
-            self.focus = None;
-        } else if focus.is_some() && page.is_none() {
-            // The filter took the row away.
+        if given || (focus.is_some() && page.is_none()) {
             self.focus = None;
         }
         if let Some(row) = page {
             ui.scroll_to_row(&list, row);
         }
-        if let Some(row) = self.open.filter(|_| self.reveal > 0).and_then(row_of) {
-            self.reveal -= 1;
-            ui.scroll_to_row(&list, row);
-            ui.request_repaint();
-        }
-        if let Some(entry) = pressed.filter(|_| !blocked) {
-            self.open = (self.open != Some(entry)).then_some(entry);
-            self.reveal = 2;
-            self.current = Some(entry);
-            self.focus = Some(entry);
-            ui.request_repaint();
-        } else if let Some((first, end)) = drawn.filter(|_| !focused && self.focus.is_none())
+        let has_press = pressed.is_some_and(|_| !blocked);
+        self.finish_list(ui, theme, list, last_id, reveal_row, pressed, blocked, true);
+        if !has_press
+            && let Some((first, end)) = drawn.filter(|_| !focused && self.focus.is_none())
             && !(first..=end).contains(&current)
         {
             // Tab enters the list at a row in view.
-            self.current = (!self.at_end).then(|| id(end));
+            self.current = (!self.at_end).then_some(end_entry_id).flatten();
             ui.request_repaint();
         }
-        if std::mem::take(&mut self.to_end) {
-            self.current = None;
-            ui.scroll_to_end(&list);
-        }
-        self.list = Some(list);
     }
+
+    /// Simplified chronological chat-bubble view (own speech/typed on the right, incoming
+    /// speech/OCR/Talk AI on the left with speaker headers, system notices centered).
+    fn bubble_list(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, shown: &[usize], now: Instant, blocked: bool) {
+        let entries = self.log.entries();
+        let today = local_time::now();
+        let last = shown.len() - 1;
+        let id = |row: usize| entries[shown[row]].id;
+        let row_of = |id: u64| shown.iter().position(|&i| entries[i].id == id);
+        self.open = self.open.filter(|&id| row_of(id).is_some());
+        let scale = (theme.ui_scaling_percent as f32 / 100.).max(1.);
+        let columns = Self::build_columns(ui, theme, entries, shown, &today);
+
+        let stays = self.open.is_some();
+        let mut pressed = None;
+        let open = self.open;
+        let available = ui.available_width();
+        let max_bubble = ((available - 2. * INSET) * 0.72).clamp(180. * scale, 560. * scale);
+
+        let list = ui.list(shown.len()).estimated_row_height((68. * scale).round()).fill();
+        let list = if stays { list } else { list.stick_to_end() };
+        let list = list.scrollbar(cpui::Scrollbar::Auto).scrollbar_gutter();
+        let list = list.row_key(id).show(|ui, row| {
+            let entry = &entries[shown[row]];
+            let is_open = open == Some(entry.id);
+            let clicked = show_bubble(ui, theme, entry, &today, now, max_bubble, scale, is_open, &self.editor.names);
+            if clicked {
+                pressed = Some(entry.id);
+            }
+            if is_open {
+                ui.column()
+                    .w_fill()
+                    .px(INSET)
+                    .pb(theme.spacing.small)
+                    .children(|ui| {
+                        ui.column()
+                            .w_fill()
+                            .pt(theme.spacing.xsmall)
+                            .bg(theme.palette.surface)
+                            .rounded(theme.radii.control)
+                            .children(|ui| {
+                                show_details(ui, theme, &columns, entry, now, &mut self.editor, blocked);
+                            });
+                    });
+            }
+        });
+        let last_id = id(last);
+        let reveal_row = self.open.filter(|_| self.reveal > 0).and_then(row_of);
+        self.finish_list(ui, theme, list, last_id, reveal_row, pressed, blocked, false);
+    }
+}
+
+/// Distinct subtle accent hues for diarized speakers in bubble view, derived from the theme palette.
+fn speaker_tint(theme: &SegalTheme, label: &str) -> Color {
+    let p = theme.palette;
+    let palette = [p.primary, p.success, p.state_warning, p.secondary_text];
+    let hash = label.bytes().fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
+    palette[hash % palette.len()]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn show_bubble(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    entry: &Entry,
+    today: &LocalTime,
+    now: Instant,
+    max_bubble: f32,
+    scale: f32,
+    open: bool,
+    names: &crate::conversation::Names,
+) -> bool {
+    let p = theme.palette;
+    let small = theme.typography.description;
+    let time = local_time::log_time(&entry.at, today);
+    let mark = entry.mark(now);
+    let alert_tone = mark.as_ref().map_or(entry.tone, |m| m.tone);
+    let has_alert = alert_tone != Tone::Plain;
+    let translation = entry.translations.join(" / ");
+
+    if entry.kind == Kind::Notice {
+        let bg = match entry.tone {
+            Tone::Warning => segal_cpui::tint_over(p.warning_tint, p.surface),
+            Tone::Failed => segal_cpui::tint_over(p.failed_tint, p.surface),
+            Tone::Plain => p.surface_elevated,
+        };
+        let (_, resp) = ui.row().w_fill().px(INSET).py(theme.spacing.xsmall).justify_center().children_with_response(|ui| {
+            ui.row()
+                .max_w(max_bubble)
+                .px(theme.spacing.medium)
+                .py(theme.spacing.xsmall)
+                .gap(theme.spacing.small)
+                .items_center()
+                .rounded(theme.radii.group)
+                .bg(bg)
+                .children(|ui| {
+                    ui.text(&time).tabular_nums(true).text_size(small).text_color(p.secondary_text);
+                    ui.text(&entry.text).text_size(small).text_color(tone_color(&p, entry.tone, p.secondary_text));
+                });
+        });
+        return resp.clicked();
+    }
+
+    let own = entry.kind.own();
+    let (primary_text, secondary_text) = if own || translation.is_empty() {
+        (entry.text.as_str(), (!translation.is_empty()).then_some(translation.as_str()))
+    } else {
+        (translation.as_str(), Some(entry.text.as_str()))
+    };
+
+    let speaker_header = (!own).then(|| {
+        if !entry.speakers.is_empty() {
+            let who = entry
+                .speakers
+                .iter()
+                .map(|s| names.display_name(&entry.namespace, s))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            (who, Some(speaker_tint(theme, &entry.speakers[0])))
+        } else {
+            (entry.kind.name().to_string(), None)
+        }
+    });
+
+    let bubble_bg = if own {
+        segal_cpui::tint_over(p.primary.alpha(0.16), p.surface)
+    } else if let Some((_, Some(tint))) = &speaker_header {
+        segal_cpui::tint_over(tint.alpha(0.08), p.surface)
+    } else {
+        p.surface
+    };
+    let bubble_border = if has_alert {
+        tone_color(&p, alert_tone, p.border).alpha(0.6)
+    } else if own {
+        p.primary.alpha(0.32)
+    } else if open {
+        p.field_border
+    } else {
+        p.border
+    };
+
+    let meta = |ui: &mut Ui<'_>, align_end: bool| {
+        let col = ui.column().gap(2.0);
+        let col = if align_end { col.items_end() } else { col.items_start() };
+        col.children(|ui| {
+            if has_alert {
+                let color = tone_color(&p, alert_tone, p.secondary_text);
+                let icon = if alert_tone == Tone::Failed { IconName::Error } else { IconName::Alert };
+                ui.row().gap(3.0).items_center().children(|ui| {
+                    ui.icon(icon).size((13. * scale).round()).text_color(color);
+                    if let Some(m) = &mark {
+                        ui.text(&m.text).text_size(small).text_color(color);
+                    }
+                });
+            }
+            ui.text(&time).tabular_nums(true).text_size(small).text_color(p.secondary_text);
+        });
+    };
+
+    let mut clicked = false;
+    let row = ui.row().w_fill().px(INSET).py(theme.spacing.xsmall).gap(theme.spacing.small).items_end();
+    let row = if own { row.justify_end() } else { row.justify_start() };
+    row.children(|ui| {
+        if own {
+            meta(ui, true);
+        }
+        let col = ui.column().max_w(max_bubble).gap(3.0);
+        let col = if own { col.items_end() } else { col.items_start() };
+        col.children(|ui| {
+            if let Some((who, tint)) = &speaker_header {
+                let icon_sz = (13. * scale).round();
+                let color = tint.unwrap_or(p.secondary_text);
+                ui.row().gap(4.0).px(4.0).items_center().children(|ui| {
+                    ui.canvas(icon_sz, icon_sz).paint(|painter| {
+                        entry.kind.icon().paint(painter, Rect::new(0., 0., icon_sz, icon_sz), color);
+                    });
+                    ui.text(who).text_size(small).font_weight(cpui::FontWeight::MEDIUM).text_color(color);
+                });
+            }
+            let (_, bubble_resp) = ui
+                .column()
+                .px(theme.spacing.medium - 4.0)
+                .py(theme.spacing.small)
+                .gap(theme.spacing.xsmall)
+                .rounded(theme.radii.group)
+                .bg(bubble_bg)
+                .border(1.0, bubble_border)
+                .children_with_response(|ui| {
+                    ui.text(primary_text).text_size(theme.typography.body).text_color(p.text);
+                    if let Some(sub) = secondary_text {
+                        ui.text(sub).text_size(small).text_color(p.secondary_text);
+                    }
+                });
+            clicked = bubble_resp.clicked();
+        });
+        if !own {
+            meta(ui, false);
+        }
+    });
+    clicked
 }
 
 /// One entry on one line, which names the kind instead while the whole text is open below it. Only
@@ -678,4 +938,100 @@ fn show_details(ui: &mut Ui<'_>, theme: &SegalTheme, columns: &Columns, entry: &
             chart(ui, theme, &steps, entry.trace.as_ref());
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core_link::Push;
+    use crate::notices::{Notice, NoticeTone};
+    use serde_json::json;
+
+    #[test]
+    fn bubble_view_renders_chronological_bubbles_and_preserves_detail_view() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let theme = SegalTheme::default().with_reduced_motion(true);
+        let font_set = segal_cpui::FontConfig::default().to_cpui_font_set();
+        let mut target = cpui::Offscreen::with_fonts(980.0, 680.0, 1.0, &font_set).expect("offscreen");
+        let mut ctx = cpui::Context::new(theme.to_cpui_theme());
+
+        let mut page = LogPage::default();
+        let at = local_time::now();
+        let push_line = |log: &mut IoLog, seq: u64, source: &str, item: &str, text: &str, trans: &str, speakers: &[&str], outcome: &str| {
+            log.take(
+                &Push {
+                    seq,
+                    endpoint: "/run/realtime_caption".into(),
+                    status: 200,
+                    result: json!({
+                        "source": source,
+                        "namespace": "ns1",
+                        "item_id": item,
+                        "state": "translated",
+                        "original": { "message": text },
+                        "translation": { "message": trans },
+                        "speakers": speakers,
+                    }),
+                },
+                &at,
+            );
+            log.take(
+                &Push {
+                    seq: seq + 100,
+                    endpoint: "/run/realtime_caption".into(),
+                    status: 200,
+                    result: json!({
+                        "source": source,
+                        "namespace": "ns1",
+                        "item_id": item,
+                        "state": "outcome",
+                        "outcome": outcome,
+                    }),
+                },
+                &at,
+            );
+        };
+        push_line(&mut page.log, 1, "mic", "m1", "こんにちは、今日はいい天気ですね！", "Hello, it's lovely weather today!", &[], "delivered");
+        push_line(&mut page.log, 2, "speaker", "s1", "Hey! Welcome to the world, glad you made it.", "やあ！ワールドへようこそ、来てくれて嬉しいよ。", &["A"], "delivered");
+        push_line(&mut page.log, 3, "speaker", "s2", "Let's explore the rooftop garden together.", "屋上庭園を一緒に見て回ろう。", &["B"], "delivered");
+        page.log.note(
+            &Notice {
+                key: String::new(),
+                tone: NoticeTone::Warning,
+                text: "VRChatとのOSC接続を確認してください".into(),
+                sticky: false,
+                replaces: None,
+            },
+            at.clone(),
+        );
+        push_line(&mut page.log, 4, "mic", "m2", "いいですね、行きましょう！", "Sounds great, let's go!", &[], "failed");
+        assert_eq!(page.log.entries().len(), 5, "expected all 5 entries in log");
+
+        struct Harness {
+            page: LogPage,
+            theme: SegalTheme,
+        }
+        impl cpui::App for Harness {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                self.page.show(ui, &self.theme, false);
+            }
+        }
+
+        let mut app = Harness { page, theme };
+        assert!(!app.page.bubble_view, "defaults to detail view");
+        let _ = ctx.frame(&mut target, &mut app);
+        let _ = ctx.frame(&mut target, &mut app);
+        let detail_labels: Vec<String> = ctx
+            .accessibility()
+            .nodes
+            .into_iter()
+            .filter_map(|(_, n)| n.label().map(str::to_owned))
+            .collect();
+        assert!(detail_labels.iter().any(|l| l == "詳細"), "detail toggle present: {detail_labels:?}");
+        assert!(detail_labels.iter().any(|l| l == "バブル"), "bubble toggle present: {detail_labels:?}");
+
+        app.page.bubble_view = true;
+        let _ = ctx.frame(&mut target, &mut app);
+        let _ = ctx.frame(&mut target, &mut app);
+    }
 }

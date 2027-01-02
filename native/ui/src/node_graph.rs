@@ -498,6 +498,7 @@ impl NodeGraphViewState {
         }
         self.view_state_loaded = true;
         self.settings.wiring_hint.seen = state.wiring_hint_seen;
+        self.sidebar.log.bubble_view = state.log_bubble_view;
         self.view_state = state;
         let target_id = projects.saved.iter().find(|p| p.id == self.view_state.last_plan_id)
             .or_else(|| projects.saved.first().filter(|_| projects.default_deleted))
@@ -1584,6 +1585,10 @@ impl NodeGraphViewState {
 
         if self.settings.wiring_hint.seen && !self.view_state.wiring_hint_seen {
             self.view_state.wiring_hint_seen = true;
+            self.view_state_dirty = true;
+        }
+        if self.sidebar.log.bubble_view != self.view_state.log_bubble_view {
+            self.view_state.log_bubble_view = self.sidebar.log.bubble_view;
             self.view_state_dirty = true;
         }
         if std::mem::take(&mut self.view_state_dirty) {

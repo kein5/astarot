@@ -123,7 +123,7 @@ pub(super) struct Sidebar {
     return_models: bool,
     return_hotkeys: bool,
     return_log: bool,
-    log: super::log_page::LogPage,
+    pub(super) log: super::log_page::LogPage,
     pub(super) setup: Option<crate::setup_progress::SetupProgress>,
     /// Whether the setup card shows what to do next. The app starts with it folded.
     setup_open: bool,

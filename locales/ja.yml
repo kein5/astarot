@@ -5187,6 +5187,9 @@ node_graph:
         empty_kinds: "記録はまだありません（{{kinds}}）"
         open_details: "全文と詳細を開く"
         close_details: "全文と詳細を閉じる"
+        view_mode: "ログの表示形式"
+        view_detail: "詳細"
+        view_bubble: "バブル"
         voice: "声"
         time_hint: "時間の内訳"
         # Where the 0 of the chart is, beside its heading. io_flow.origin says the same in full.
