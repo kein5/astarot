@@ -175,6 +175,13 @@ pub(super) struct ArmedStopView {
     pub remaining: f32,
     pub confirmable: bool,
     pub next_repaint: Duration,
+    /// First line of `what_stops(...)` (what will be stopped).
+    pub targets: String,
+    /// Optional second-line notice when file saving will end (`STOP_FILES_END`).
+    pub file_notice: Option<String>,
+    /// Press-again confirmation hint (`STOP_AGAIN_HINT`).
+    pub hint: String,
+    /// Full combined text for accessibility description and tooltips.
     pub detail: String,
 }
 
@@ -393,11 +400,27 @@ impl VrUi {
         if let Some(idle) = core.workflow_downloads_idle() {
             armed.downloading = !idle;
         }
+        let detail = what_stops(core, armed.downloading);
+        let mut lines = detail.lines();
+        let targets = lines.next().unwrap_or_default().to_owned();
+        let file_notice = {
+            let rest: Vec<&str> = lines.collect();
+            (!rest.is_empty()).then(|| rest.join("\n"))
+        };
+        let hint = astarot_i18n::keys::vr_pages::STOP_AGAIN_HINT.to_string();
+        let vr_detail = if detail.is_empty() {
+            hint.clone()
+        } else {
+            format!("{detail}\n{hint}")
+        };
         let view = ArmedStopView {
             remaining: progress.remaining,
             confirmable: progress.confirmable,
             next_repaint: progress.next_repaint,
-            detail: what_stops(core, armed.downloading),
+            targets,
+            file_notice,
+            hint,
+            detail: vr_detail,
         };
         match armed.target {
             ArmedStopTarget::Launcher => {

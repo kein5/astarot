@@ -1384,7 +1384,6 @@ impl NodeGraphViewState {
                                                                     ui.icon(IconName::Plus).size(24).text_color(theme.palette.primary);
                                                                     segal_cpui::view!(ui, theme, {
                                                                         <heading class="text-subheading">{tr!(ng::EMPTY_TITLE)}</heading>
-                                                                        <text class="text-description">{tr!(ng::settings::FIRST_EMPTY_HINT)}</text>
                                                                     });
                                                                     if ui.button(tr!(ng::EMPTY_ADD)).icon(IconName::Plus).primary().small().disabled(!can_edit_graph).response().clicked() && can_edit_graph {
                                                                         self.add_dialog.open(AddDialogMode::Palette);
