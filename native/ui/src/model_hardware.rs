@@ -236,6 +236,30 @@ pub fn warning(needs: &Needs, hardware: &Hardware, device_mode: &str) -> Option<
         .then_some(Warning { reason: Reason::LowMemory, required: Some(required), available: Some(total), reserve: Some(GPU_RESERVE), on_cpu: false })
 }
 
+/// Whether `hardware` has completed measurement with enough memory data to confirm `needs` fits
+/// this PC without triggering any [`warning`].
+pub fn fits(needs: &Needs, hardware: &Hardware, device_mode: &str) -> bool {
+    if !hardware.is_ready() || warning(needs, hardware, device_mode).is_some() {
+        return false;
+    }
+    let Some(_) = needs.required_memory() else {
+        return false;
+    };
+    if let Some(gpu) = engine_gpu(hardware, device_mode) {
+        return gpu.memory_total.is_some_and(positive);
+    }
+    let named = (!DEVICE_CHOICES.contains(&device_mode))
+        .then(|| hardware.devices.iter().find(|device| device.name == device_mode))
+        .flatten();
+    match named {
+        Some(device) => device.kind == "cpu" && device.memory_total.is_some_and(positive),
+        None => hardware
+            .devices
+            .iter()
+            .any(|device| device.kind == "cpu" && device.memory_total.is_some_and(positive)),
+    }
+}
+
 /// Include VRChat once and the allowance for each concurrent model.
 pub(crate) fn gpu_has_room<'a>(hardware: &Hardware, mode: &str, needs: impl Iterator<Item = &'a Needs>) -> bool {
     if !hardware.is_ready() { return false; }

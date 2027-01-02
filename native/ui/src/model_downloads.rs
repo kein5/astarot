@@ -1670,6 +1670,18 @@ impl ModelDownloads {
         model_hardware::warning(&model.needs, &self.hardware, &mode)
     }
 
+    /// Whether hardware has been measured and confirms `model` fits this PC with headroom.
+    pub fn fits_pc(&self, model: &CatalogModel) -> bool {
+        let Some(mode) = (if model.target == "translation" {
+            model_hardware::translation_device_mode(&self.translation_device, &self.hardware)
+        } else {
+            Some(self.device_modes.get(&model.target).cloned().unwrap_or_else(|| "auto".to_owned()))
+        }) else {
+            return false;
+        };
+        model_hardware::fits(&model.needs, &self.hardware, &mode)
+    }
+
     /// Takes a probe's answer as given, for a screen drawn without a core.
     #[doc(hidden)]
     pub fn set_hardware_for_test(&mut self, hardware: &Value) {
@@ -2045,7 +2057,7 @@ impl ModelDownloads {
     /// Draws the full catalog inside the sidebar Models modal with fixed top chrome and a dedicated
     /// infinite-scroll container.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn show_in_modal(
+    pub fn show_in_modal(
         &mut self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,

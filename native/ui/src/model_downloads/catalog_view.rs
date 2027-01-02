@@ -556,7 +556,7 @@ pub(crate) fn matches_tags(
         CatalogTag::FitsPc => family
             .variants
             .iter()
-            .any(|m| downloads.warning_of(m).is_none()),
+            .any(|m| downloads.fits_pc(m)),
         CatalogTag::Lightweight => family
             .variants
             .iter()
@@ -619,23 +619,49 @@ pub(crate) fn match_query(family: &ModelFamily<'_>, tokens: &[String]) -> Option
     // 2. Check non-representative variant match (e.g. searching "Q4" when Q8_0 is representative).
     let others = family.other_variants();
     if !others.is_empty() {
-        let rep_matches_all = tokens.iter().all(|tok| rep_blob.contains(tok.as_str()));
-        if !rep_matches_all {
-            for v in &others {
-                let label = variant_label(v, &family.base_name);
-                let norm_label = normalize_search(&format!("{label} {} {}", v.name, v.id));
-                if let Some(tok) = tokens
-                    .iter()
-                    .find(|t| !rep_blob.contains(t.as_str()) && norm_label.contains(t.as_str()))
-                {
-                    return Some(Some(InternalMatch::Variant {
-                        model_id: v.id.clone(),
-                        label,
-                        size_bytes: v.total_bytes,
-                        token: tok.clone(),
-                        other_count: others.len().saturating_sub(1),
-                    }));
-                }
+        let missing_from_rep: Vec<&String> = tokens
+            .iter()
+            .filter(|t| !rep_blob.contains(t.as_str()))
+            .collect();
+        if !missing_from_rep.is_empty() {
+            // Prefer a variant that satisfies ALL remaining tokens not covered by the
+            // representative; fall back to a partial match only if tokens span multiple variants.
+            let found = others
+                .iter()
+                .find_map(|v| {
+                    let label = variant_label(v, &family.base_name);
+                    let norm_label = normalize_search(&format!("{label} {} {}", v.name, v.id));
+                    missing_from_rep
+                        .iter()
+                        .all(|t| norm_label.contains(t.as_str()))
+                        .then(|| {
+                            let norm_chip = normalize_search(&label);
+                            let tok = missing_from_rep
+                                .iter()
+                                .copied()
+                                .find(|t| norm_chip.contains(t.as_str()))
+                                .unwrap_or(missing_from_rep[0]);
+                            (*v, label, tok.clone())
+                        })
+                })
+                .or_else(|| {
+                    others.iter().find_map(|v| {
+                        let label = variant_label(v, &family.base_name);
+                        let norm_label = normalize_search(&format!("{label} {} {}", v.name, v.id));
+                        missing_from_rep
+                            .iter()
+                            .find(|t| norm_label.contains(t.as_str()))
+                            .map(|tok| (*v, label, (*tok).clone()))
+                    })
+                });
+            if let Some((v, label, token)) = found {
+                return Some(Some(InternalMatch::Variant {
+                    model_id: v.id.clone(),
+                    label,
+                    size_bytes: v.total_bytes,
+                    token,
+                    other_count: others.len().saturating_sub(1),
+                }));
             }
         }
     }
@@ -919,7 +945,10 @@ pub(crate) fn show_catalog(
 
     let scale = theme.ui_scaling_percent as f32 / 100.0;
     let avail_w = ui.available_width().max(1.0);
+    let (_, win_h) = ui.window_size();
     let narrow = avail_w < 680.0 * scale;
+    let short_modal = dedicated_scroll && win_h < 520.0 * scale.max(1.0);
+    let body_dedicated_scroll = dedicated_scroll && !short_modal;
     let is_list = config.is_some_and(|c| c.read(keys::CATALOG_LAYOUT) == "list");
 
     let mut view_state = std::mem::take(&mut downloads.catalog_view);
@@ -939,12 +968,7 @@ pub(crate) fn show_catalog(
     let mut card_anchors_out: Vec<(cpui::Response, bool)> = Vec::new();
 
     ui.with_theme(settings_theme(theme), |ui| {
-        let root = if dedicated_scroll {
-            ui.column().fill().gap(theme.spacing.small)
-        } else {
-            ui.column().w_fill().gap(theme.spacing.small)
-        };
-        root.children(|ui| {
+        let mut draw_catalog = |ui: &mut Ui<'_>| -> (bool, usize, bool) {
             // Compute grouped families & filter counts once per frame.
             let picks = downloads.recommendations(config);
             let all_families = build_families(downloads, config, &picks);
@@ -1275,7 +1299,8 @@ pub(crate) fn show_catalog(
                 }
             };
 
-            if dedicated_scroll {
+            let mut outer_state = (false, filtered_len, layout_settled);
+            if body_dedicated_scroll {
                 let mut scroll_trigger = false;
                 ui.stack().fill().children(|ui| {
                     let ((_, inner_resp), scroll_area) = ui
@@ -1318,6 +1343,7 @@ pub(crate) fn show_catalog(
                     ui.request_repaint();
                 }
             } else {
+                outer_state = (reset_scroll, filtered_len, layout_settled);
                 render_body(ui, None);
                 let (_, win_h) = ui.window_size();
                 let sentinel_near = layout_settled
@@ -1331,7 +1357,65 @@ pub(crate) fn show_catalog(
             }
 
             view_state.popover_open |= popover_open_this_frame;
-        });
+            outer_state
+        };
+
+        if short_modal {
+            // When the viewport is too short to hold sticky search/filter/category headers plus
+            // cards, scroll the entire catalog inside the modal panel so cards and Review buttons
+            // remain reachable (e.g. 400x200 at 100% or 540x440 at 200%).
+            let mut scroll_trigger = false;
+            let mut outer_filtered_len = 0usize;
+            ui.stack().fill().children(|ui| {
+                let (((outer_reset_scroll, filtered_len, outer_layout_settled), inner_resp), scroll_area) = ui
+                    .scroll()
+                    .fill()
+                    .scrollbar(Scrollbar::Auto)
+                    .children_with_response(|ui| {
+                        ui.column()
+                            .w_fill()
+                            .pr(theme.spacing.small)
+                            .pb(theme.spacing.small)
+                            .gap(theme.spacing.small)
+                            .children_with_response(draw_catalog)
+                    });
+                outer_filtered_len = filtered_len;
+                if outer_reset_scroll {
+                    ui.set_scroll_offset(&scroll_area, 0.0);
+                }
+                if outer_layout_settled
+                    && let Some(metrics) = ui.scroll_metrics(&scroll_area)
+                {
+                    let remaining = metrics.max_offset() - metrics.offset;
+                    if remaining <= SCROLL_TRIGGER_PX * scale {
+                        scroll_trigger = true;
+                    }
+                }
+                segal_cpui::setting_surface::scroll_edges(
+                    ui,
+                    theme.palette.canvas,
+                    &scroll_area,
+                    &inner_resp,
+                );
+            });
+            if scroll_trigger && view_state.load_more(outer_filtered_len) {
+                ui.request_repaint();
+            }
+        } else if body_dedicated_scroll {
+            ui.column()
+                .fill()
+                .gap(theme.spacing.small)
+                .children(|ui| {
+                    let _ = draw_catalog(ui);
+                });
+        } else {
+            ui.column()
+                .w_fill()
+                .gap(theme.spacing.small)
+                .children(|ui| {
+                    let _ = draw_catalog(ui);
+                });
+        }
     });
 
     downloads.catalog_view = view_state;
@@ -2795,7 +2879,7 @@ fn show_slot4_band(
             (err.to_owned(), err.to_owned())
         } else if let Some(j) = failed_job {
             let cause = j.error_words().unwrap_or_else(|| j.words());
-            let mut detail = format!("{} — {cause}", j.words());
+            let mut detail = format!("{}: {cause}", j.words());
             if j.action == "download" && j.error_code.is_none() {
                 detail.push_str(&format!("\n\n{}", dl::SETTINGS_UNCHANGED));
             }
@@ -2804,6 +2888,8 @@ fn show_slot4_band(
             (cat::slot4::FAILED_SUMMARY.to_string(), String::new())
         };
         let details_label = cat::slot4::DETAILS.to_string();
+        let others = family.other_variants();
+        let mut alt_trigger = None;
         ui.row()
             .w_fill()
             .h(SLOT4_HEIGHT * scale)
@@ -2827,8 +2913,32 @@ fn show_slot4_band(
                             .text_color(p.state_failed);
                         crate::resources_page::info(ui, theme, &details_label, &detail_tip);
                     });
+                if !others.is_empty() {
+                    let preview_labels: Vec<String> = others
+                        .iter()
+                        .take(3)
+                        .map(|v| variant_label(v, &family.base_name))
+                        .collect();
+                    let preview = preview_labels.join(" / ");
+                    let aria = tr!(
+                        cat::slot4::OTHER_QUANTS,
+                        count = others.len(),
+                        preview = &preview
+                    )
+                    .to_string();
+                    let short = format!("+{}", others.len());
+                    let btn = ui
+                        .button(&short)
+                        .small()
+                        .ghost()
+                        .aria_label(&aria)
+                        .tooltip(&aria)
+                        .response();
+                    stops(&btn);
+                    alt_trigger = Some(btn);
+                }
             });
-        return None;
+        return alt_trigger;
     }
 
     // 3. Internal search hit (VOICEVOX character or non-rep quantization) -> highlight + popover trigger.
@@ -3085,6 +3195,41 @@ fn single_package_summary(model: &CatalogModel) -> String {
     cat::slot4::SINGLE_FILE.to_string()
 }
 
+fn variant_failure_reason(
+    downloads: &ModelDownloads,
+    model: &CatalogModel,
+    status: ModelStatus,
+    job: Option<&Job>,
+) -> Option<String> {
+    let failed_job = job.filter(|j| j.phase == "failed");
+    let apply_failure = downloads
+        .apply_results
+        .values()
+        .filter_map(|r| r.failure.as_ref())
+        .find(|(id, _)| id == &model.id)
+        .map(|(_, code)| error_words(code));
+    let companion_err = downloads
+        .companion_error
+        .as_ref()
+        .filter(|(id, _)| id == &model.id)
+        .and_then(|_| downloads.companion_error());
+
+    if status == ModelStatus::Unreadable {
+        let base = cat::UNREADABLE.to_string();
+        return Some(match failed_job.and_then(Job::error_words) {
+            Some(err) => format!("{err} ({base})"),
+            None => base,
+        });
+    }
+    if let Some(err) = apply_failure {
+        return Some(err);
+    }
+    if let Some(err) = companion_err {
+        return Some(err);
+    }
+    failed_job.map(|j| j.error_words().unwrap_or_else(|| j.words()))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn show_variants_popover(
     downloads: &ModelDownloads,
@@ -3132,65 +3277,86 @@ fn show_variants_popover(
             } else {
                 p.surface
             };
+            let v_error = variant_failure_reason(downloads, variant, v_status, v_job);
             ui.key(("pop-variant", &variant.id), |ui| {
-                ui.row()
+                ui.column()
                     .w_fill()
                     .bg(row_bg)
-                    .border(1.0, if is_hit { p.primary.alpha(0.45) } else { p.border })
+                    .border(
+                        1.0,
+                        if v_error.is_some() {
+                            p.state_failed.alpha(0.45)
+                        } else if is_hit {
+                            p.primary.alpha(0.45)
+                        } else {
+                            p.border
+                        },
+                    )
                     .rounded(6.0 * scale)
                     .px(8.0 * scale)
                     .py(5.0 * scale)
-                    .gap(8.0 * scale)
-                    .items_center()
+                    .gap(3.0 * scale)
                     .children(|ui| {
-                        show_quant_chip(ui, theme, &v_label, scale);
-                        ui.text(file_size(variant.total_bytes))
-                            .text_size(theme.typography.description)
-                            .text_color(p.secondary_text)
-                            .tabular_nums(true);
-                        if let Some(w) = &v_warning {
-                            let tip = warning_words(w);
-                            let (_, r) = ui
-                                .row()
-                                .bg(tint_over(p.warning_tint, p.surface))
-                                .rounded_full()
-                                .px(5.0 * scale)
-                                .py(1.0 * scale)
-                                .items_center()
-                                .children_with_response(|ui| {
-                                    ui.icon(IconName::Warning)
-                                        .size(10.5 * scale)
-                                        .text_color(p.state_warning);
-                                });
-                            ui.tooltip(&r, &tip);
+                        ui.row()
+                            .w_fill()
+                            .gap(8.0 * scale)
+                            .items_center()
+                            .children(|ui| {
+                                show_quant_chip(ui, theme, &v_label, scale);
+                                ui.text(file_size(variant.total_bytes))
+                                    .text_size(theme.typography.description)
+                                    .text_color(p.secondary_text)
+                                    .tabular_nums(true);
+                                if let Some(w) = &v_warning {
+                                    let tip = warning_words(w);
+                                    let (_, r) = ui
+                                        .row()
+                                        .bg(tint_over(p.warning_tint, p.surface))
+                                        .rounded_full()
+                                        .px(5.0 * scale)
+                                        .py(1.0 * scale)
+                                        .items_center()
+                                        .children_with_response(|ui| {
+                                            ui.icon(IconName::Warning)
+                                                .size(10.5 * scale)
+                                                .text_color(p.state_warning);
+                                        });
+                                    ui.tooltip(&r, &tip);
+                                }
+                                if v_status.is_in_use() {
+                                    ui.text(cat::badge::IN_USE.to_string())
+                                        .text_size(10.5 * scale)
+                                        .text_color(p.success);
+                                } else if v_status.is_obtained() {
+                                    ui.text(cat::badge::DOWNLOADED.to_string())
+                                        .text_size(10.5 * scale)
+                                        .text_color(p.secondary_text);
+                                }
+                                ui.spacer();
+                                let mut noop = |_: &cpui::Response| {};
+                                show_card_actions(
+                                    downloads,
+                                    ui,
+                                    theme,
+                                    config,
+                                    link,
+                                    picks,
+                                    variant,
+                                    v_status,
+                                    v_job,
+                                    v_files_changed,
+                                    action,
+                                    &mut noop,
+                                    true,
+                                    false,
+                                );
+                            });
+                        if let Some(err) = &v_error {
+                            ui.text(err)
+                                .w_fill()
+                                .text_size(11.0 * scale)
+                                .text_color(p.state_failed);
                         }
-                        if v_status.is_in_use() {
-                            ui.text(cat::badge::IN_USE.to_string())
-                                .text_size(10.5 * scale)
-                                .text_color(p.success);
-                        } else if v_status.is_obtained() {
-                            ui.text(cat::badge::DOWNLOADED.to_string())
-                                .text_size(10.5 * scale)
-                                .text_color(p.secondary_text);
-                        }
-                        ui.spacer();
-                        let mut noop = |_: &cpui::Response| {};
-                        show_card_actions(
-                            downloads,
-                            ui,
-                            theme,
-                            config,
-                            link,
-                            picks,
-                            variant,
-                            v_status,
-                            v_job,
-                            v_files_changed,
-                            action,
-                            &mut noop,
-                            true,
-                            false,
-                        );
                     });
             });
         }
@@ -3503,6 +3669,14 @@ fn show_list_row(
                 );
             }
 
+            // Failure readout for representative row (download/unreadable, apply_results, companion VAD).
+            if let Some(err) = variant_failure_reason(downloads, model, status, job) {
+                ui.text(err)
+                    .w_fill()
+                    .text_size(11.0 * scale)
+                    .text_color(p.state_failed);
+            }
+
             // Expanded sub-rows (other quantizations or VOICEVOX voices).
             if expanded && !others.is_empty() {
                 ui.column()
@@ -3522,37 +3696,47 @@ fn show_list_row(
                                         Some("model_files_changed" | "model_not_downloaded")
                                     )
                             });
-                            ui.row()
-                                .w_fill()
-                                .items_center()
-                                .gap(8.0 * scale)
-                                .children(|ui| {
-                                    ui.text("└")
-                                        .text_size(theme.typography.description)
-                                        .text_color(p.description_text);
-                                    show_quant_chip(ui, theme, &v_label, scale);
-                                    ui.text(file_size(variant.total_bytes))
-                                        .text_size(theme.typography.description)
-                                        .text_color(p.secondary_text)
-                                        .tabular_nums(true);
-                                    ui.spacer();
-                                    show_card_actions(
-                                        downloads,
-                                        ui,
-                                        theme,
-                                        config,
-                                        link,
-                                        picks,
-                                        variant,
-                                        v_status,
-                                        v_job,
-                                        v_files_changed,
-                                        action,
-                                        &mut track_stop,
-                                        true,
-                                        false,
-                                    );
-                                });
+                            let v_error = variant_failure_reason(downloads, variant, v_status, v_job);
+                            ui.column().w_fill().gap(2.0 * scale).children(|ui| {
+                                ui.row()
+                                    .w_fill()
+                                    .items_center()
+                                    .gap(8.0 * scale)
+                                    .children(|ui| {
+                                        ui.text("└")
+                                            .text_size(theme.typography.description)
+                                            .text_color(p.description_text);
+                                        show_quant_chip(ui, theme, &v_label, scale);
+                                        ui.text(file_size(variant.total_bytes))
+                                            .text_size(theme.typography.description)
+                                            .text_color(p.secondary_text)
+                                            .tabular_nums(true);
+                                        ui.spacer();
+                                        show_card_actions(
+                                            downloads,
+                                            ui,
+                                            theme,
+                                            config,
+                                            link,
+                                            picks,
+                                            variant,
+                                            v_status,
+                                            v_job,
+                                            v_files_changed,
+                                            action,
+                                            &mut track_stop,
+                                            true,
+                                            false,
+                                        );
+                                    });
+                                if let Some(err) = &v_error {
+                                    ui.text(err)
+                                        .w_fill()
+                                        .ml(14.0 * scale)
+                                        .text_size(11.0 * scale)
+                                        .text_color(p.state_failed);
+                                }
+                            });
                         }
                     });
             } else if expanded && !model.voices.is_empty() {
@@ -3749,5 +3933,53 @@ mod tests {
             assert!(f.variants.iter().any(|m| m.total_bytes < LIGHTWEIGHT_BYTES));
             assert!(f.variants.iter().any(|m| m.detects));
         }
+    }
+
+    #[test]
+    fn fits_pc_requires_completed_hardware_measurement() {
+        let mut dl = real_catalog();
+        let mut state = CatalogViewState::default();
+        state.tags.insert(CatalogTag::FitsPc);
+
+        // Unmeasured hardware must NOT match FitsPc.
+        {
+            let picks = dl.recommendations(None);
+            let families = build_families(&dl, None, &picks);
+            let (_, unmeasured_hits) = filter_families(&dl, None, &picks, families, &state);
+            assert!(unmeasured_hits.is_empty(), "unmeasured hardware must not match FitsPc");
+        }
+
+        // Measured GPU with 16 GiB VRAM matches models with known memory requirements that fit.
+        dl.set_hardware_for_test(&json!({
+            "phase": "ready",
+            "devices": [
+                { "kind": "gpu", "name": "GPU0", "description": "RTX 4080", "memory_total": 16_000_000_000u64 },
+                { "kind": "cpu", "name": "CPU0", "description": "CPU", "memory_total": 32_000_000_000u64 }
+            ]
+        }));
+        let picks = dl.recommendations(None);
+        let families = build_families(&dl, None, &picks);
+        let (_, measured_hits) = filter_families(&dl, None, &picks, families, &state);
+        assert!(!measured_hits.is_empty(), "measured 16 GiB GPU should match fitting models");
+    }
+
+    #[test]
+    fn multi_token_search_highlights_variant_matching_all_remaining_tokens() {
+        let dl = real_catalog();
+        let picks = dl.recommendations(None);
+        let families = build_families(&dl, None, &picks);
+
+        // On Qwen3-ASR 0.6B (rep Q8_0, others Q6_K and Q4_K), searching "Q4 _K" must highlight
+        // Q4_K (matches both tokens) rather than Q6_K (which only matches "_K").
+        let state = CatalogViewState {
+            query: "Q4 _K".into(),
+            ..Default::default()
+        };
+        let (_, hits) = filter_families(&dl, None, &picks, families, &state);
+        let qwen = hits.iter().find(|f| f.key == "asr:qwen3-asr-0.6b").unwrap();
+        assert!(matches!(
+            &qwen.internal_match,
+            Some(InternalMatch::Variant { label, .. }) if label == "Q4_K"
+        ));
     }
 }

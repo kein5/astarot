@@ -1076,3 +1076,185 @@ fn review_keeps_legal_terms_visible_and_moves_technical_details_into_breakdown()
     stage.click(Role::Button, &text::BREAKDOWN.to_string());
     assert!(stage.says("CER 2.9"), "CER benchmark appears once Breakdown is opened: {:?}", stage.names());
 }
+
+#[test]
+fn short_modal_keeps_review_button_reachable_at_400x200_and_540x440_200pct() {
+    let _language = astarot_i18n::testing::use_language("en");
+
+    struct ModalHost {
+        downloads: ModelDownloads,
+        theme: SegalTheme,
+        urls: RecordingUrlOpener,
+        panel: (f32, f32),
+    }
+
+    impl App for ModalHost {
+        fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
+            let theme = self.theme;
+            let (pw, ph) = self.panel;
+            let pad = theme.spacing.medium;
+            ui.column().fill().bg(theme.palette.canvas).items_center().justify_center().children(|ui| {
+                ui.column()
+                    .w(pw)
+                    .h(ph)
+                    .p(pad)
+                    .gap(theme.spacing.small)
+                    .bg(theme.palette.canvas)
+                    .children(|ui| {
+                        self.downloads.show_in_modal(
+                            ui,
+                            &theme,
+                            None,
+                            None,
+                            &self.urls,
+                            Instant::now(),
+                            &mut |_| {},
+                            None,
+                        );
+                    });
+            });
+        }
+    }
+
+    let catalog = json!({
+        "catalog_version": "v3",
+        "models": [{
+            "id": "tiny-asr",
+            "name": "Tiny ASR",
+            "target": "asr",
+            "total_bytes": 120_000_000u64,
+            "provider": "Example",
+            "license": "MIT",
+            "source": "https://example.invalid/tiny",
+            "licenses": ["https://example.invalid/tiny"],
+            "destination": "downloaded_models/tiny-asr/1",
+            "artifacts": [{ "filename": "tiny.gguf", "size": 120_000_000u64 }],
+            "restrictions": [],
+        }],
+    });
+    let review_label = tr!(model_catalog::REVIEW_NAMED, name = "Tiny ASR").to_string();
+
+    for (win_w, win_h, panel, scale_pct) in [
+        (400.0_f32, 200.0_f32, (368.0_f32, 168.0_f32), 100i64),
+        (540.0_f32, 440.0_f32, (508.0_f32, 408.0_f32), 200i64),
+    ] {
+        let mut downloads = ModelDownloads::new();
+        downloads.set_for_test(&catalog, &json!({}));
+        let theme = SegalTheme::default().with_ui_scaling(scale_pct).with_reduced_motion(true);
+        let mut host = ModalHost {
+            downloads,
+            theme,
+            urls: RecordingUrlOpener::default(),
+            panel,
+        };
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(win_w, win_h, 1.0).unwrap();
+        for _ in 0..4 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        // Scroll the short modal container so the Review button enters the viewport.
+        ctx.input.pointer = Some((win_w * 0.5, win_h * 0.5));
+        for _ in 0..8 {
+            ctx.input.scroll = 120.0;
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        ctx.input.scroll = 0.0;
+        let _ = ctx.frame(&mut target, &mut host);
+
+        let btn_bounds = ctx
+            .accessibility()
+            .nodes
+            .into_iter()
+            .find_map(|(_, n)| (n.role() == Role::Button && n.label() == Some(review_label.as_str())).then(|| n.bounds()).flatten())
+            .unwrap_or_else(|| panic!("Review button must be rendered at {win_w}x{win_h} ({scale_pct}%)"));
+        assert!(
+            btn_bounds.y1 > btn_bounds.y0 && btn_bounds.x1 > btn_bounds.x0,
+            "Review button must have non-zero geometry at {win_w}x{win_h} ({scale_pct}%): {btn_bounds:?}"
+        );
+    }
+}
+
+#[test]
+fn failed_representative_keeps_variant_picker_and_shows_non_rep_failure_reasons() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let rows = json!({
+        "catalog_version": "v3",
+        "models": [
+            {
+                "id": "reazonspeech-v2-f16",
+                "name": "ReazonSpeech v2 · F16",
+                "target": "asr",
+                "total_bytes": 1_200_000_000u64,
+                "provider": "Reazon",
+                "license": "Apache-2.0",
+                "source": "https://example.invalid/reazon",
+                "licenses": ["https://example.invalid/reazon"],
+                "destination": "downloaded_models/reazon-f16/1",
+                "profile": { "name": "reazonspeech-v2" },
+                "artifacts": [{ "filename": "f16.gguf", "size": 1_200_000_000u64 }],
+                "restrictions": [],
+            },
+            {
+                "id": "reazonspeech-v2-q4",
+                "name": "ReazonSpeech v2 · Q4_K",
+                "target": "asr",
+                "total_bytes": 400_000_000u64,
+                "provider": "Reazon",
+                "license": "Apache-2.0",
+                "source": "https://example.invalid/reazon",
+                "licenses": ["https://example.invalid/reazon"],
+                "destination": "downloaded_models/reazon-q4/1",
+                "profile": { "name": "reazonspeech-v2" },
+                "artifacts": [{ "filename": "q4.gguf", "size": 400_000_000u64 }],
+                "restrictions": [],
+            }
+        ],
+    });
+
+    // 1. Representative F16 fails -> Slot 4 still offers the other-quants popover trigger.
+    let mut stage = Stage::new(json!({}));
+    stage.app.downloads.set_for_test(&rows, &json!({
+        "jobs": {
+            "reazonspeech-v2-f16": {
+                "job_id": "j-f16",
+                "action": "download",
+                "phase": "failed",
+                "error_code": "insufficient_disk_space"
+            }
+        }
+    }));
+    stage.frames(4);
+    let trigger = stage
+        .nodes()
+        .into_iter()
+        .find(|(_, n)| n.role() == Role::Button && n.label().is_some_and(|l| l.starts_with("Other quants")))
+        .expect("failed representative card must still expose Other quants trigger")
+        .1;
+    stage.press(&trigger);
+    assert!(stage.says("Pick a lighter file"), "popover should open from failed card: {:?}", stage.names());
+
+    // 2. F16 is downloaded/in-use while non-rep Q4 fails -> popover and List sub-row show Q4's error reason.
+    let expected_err = astarot_ui::model_downloads::error_words("insufficient_disk_space");
+    let mut stage2 = Stage::new(json!({}));
+    stage2.app.downloads.set_for_test(&rows, &json!({
+        "downloaded": { "reazonspeech-v2-f16": { "model": "f16.gguf" } },
+        "jobs": {
+            "reazonspeech-v2-q4": {
+                "job_id": "j-q4",
+                "action": "download",
+                "phase": "failed",
+                "error_code": "insufficient_disk_space"
+            }
+        }
+    }));
+    stage2.frames(4);
+    let trigger2 = stage2
+        .nodes()
+        .into_iter()
+        .find(|(_, n)| n.role() == Role::Button && n.label().is_some_and(|l| l.starts_with("Other quants")))
+        .expect("Other quants trigger")
+        .1;
+    stage2.press(&trigger2);
+    assert!(stage2.says(&expected_err), "popover must display non-rep failure reason: {:?}", stage2.names());
+}
