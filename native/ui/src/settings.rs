@@ -2196,6 +2196,10 @@ impl App for SettingsApp {
             if let Some(url) = self.node_graph.settings.take_link() && self.platform.urls.open(&url).is_err() {
                 self.node_graph.say_link_failed(&url);
             }
+            // The catalog owns its review while open. Never draw a second copy behind it.
+            if sidebar_dialog == Some(SidebarDialog::Models) {
+                return;
+            }
             // The review of a download and its other dialogs, over the graph.
             let mut open_transcription = false;
             self.downloads.after_rows_with_navigation(
@@ -2450,6 +2454,16 @@ impl App for SettingsApp {
                     ui.stack().fill().children(|ui| {
                         let ((_, rows), area) = ui.scroll().fill().children_with_response(|ui| {
                             ui.column().w_fill().gap(theme.spacing.medium).children_with_response(|ui| match dialog {
+                                SidebarDialog::Models => {
+                                    if self.show_model_catalog(ui, &theme, &mut |_| {}) {
+                                        let step = NodeGraphAction::OpenSettings(Some(PageId::Transcription));
+                                        if self.node_graph.may_leave(step.clone()) {
+                                            graph_actions.push(step);
+                                        } else {
+                                            ui.close_dialog(SIDEBAR_DIALOG);
+                                        }
+                                    }
+                                }
                                 SidebarDialog::Resources => {
                                     // A link can leave an edited workflow. Ask the same question as the
                                     // corresponding link in the graph before handing it to the host.
@@ -2507,6 +2521,10 @@ impl App for SettingsApp {
                 }
                 NodeGraphAction::OpenHotkeyList => {
                     self.sidebar_dialog = Some(SidebarDialog::Hotkeys);
+                    ui.request_repaint();
+                }
+                NodeGraphAction::OpenModelDialog => {
+                    self.sidebar_dialog = Some(SidebarDialog::Models);
                     ui.request_repaint();
                 }
                 NodeGraphAction::OpenResourceDialog => {
@@ -3052,7 +3070,7 @@ impl App for SettingsApp {
         }
         let hidden = self.hidden_in_tray || self.closed_to_tray || self.window_minimized();
         // The detail panel of a node lists models too.
-        if hidden || (self.graph_workspace && !self.node_graph.models.shows_list()) {
+        if hidden || (self.graph_workspace && self.sidebar_dialog != Some(SidebarDialog::Models) && !self.node_graph.models.shows_list()) {
             self.downloads.set_catalog_visible(false);
         }
         if hidden || self.graph_workspace {
@@ -4100,15 +4118,42 @@ impl SettingsApp {
         &mut self.downloads
     }
 
+    /// Both entry points use the same catalog, download state and consent dialogs.
+    /// Returns whether a server proposal requested the speech recognition settings.
+    fn show_model_catalog(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, stops: &mut dyn FnMut(&cpui::Response)) -> bool {
+        let mut open_transcription = false;
+        let now = Instant::now();
+        let link = self.core_link.clone();
+        if let Some(link) = &link
+            && let Some(wait) = self.downloads.poll_with(link, Some(&self.config), now)
+        {
+            ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+        }
+        self.downloads.use_devices(&self.config);
+        let mut open_page = || { open_transcription = true; };
+        self.downloads.show_with_config_and_navigation(
+            ui,
+            theme,
+            Some(&self.config),
+            link.as_deref(),
+            self.platform.urls.as_ref(),
+            now,
+            stops,
+            Some(&mut open_page),
+        );
+        open_transcription
+    }
+
     /// Before a frame of the graph: reads the models and the predictions that the open detail panel
     /// shows. Nothing is downloaded or changed from here.
     fn read_node_models(&mut self, ui: &mut Ui<'_>, projects: &Projects) {
         let unseen = self.hidden_in_tray || self.closed_to_tray || self.window_minimized();
         let (lists, usage) = if unseen { Default::default() } else { self.node_graph.models_shown(projects) };
-        self.downloads.set_catalog_visible(!lists.is_empty());
+        let dialog = self.sidebar_dialog == Some(SidebarDialog::Models);
+        self.downloads.set_catalog_visible(!unseen && (dialog || !lists.is_empty()));
         let link = self.core_link.clone();
         let now = Instant::now();
-        let catalog = if lists.is_empty() { None } else {
+        let catalog = if dialog || lists.is_empty() { None } else {
             self.downloads.use_devices(&self.config);
             link.as_ref().and_then(|link| self.downloads.poll_with(link, Some(&self.config), now))
         };
@@ -5210,42 +5255,27 @@ impl SettingsApp {
             );
         }
 
-        // The models offered for download, on the advanced page. The list only reads the catalog
+        // The sidebar and Advanced settings share the catalog. The list only reads the catalog
         // and the state: a download starts from its review alone, after the consent.
+        let models_dialog = self.sidebar_dialog == Some(SidebarDialog::Models);
         self.downloads.set_catalog_visible(
-            page.id() == PageId::AdvancedSettings && !self.hidden_in_tray && !self.closed_to_tray && !self.window_minimized(),
+            (models_dialog || page.id() == PageId::AdvancedSettings) && !self.hidden_in_tray && !self.closed_to_tray && !self.window_minimized(),
         );
         if page.id() == PageId::AdvancedSettings {
             let mut open_transcription = false;
-            page.section(ui, sections::MODEL_DOWNLOADS, |ui, page| {
-                segal_cpui::view!(ui, theme, {
-                    <setting_group title={&tr!(model_text::TITLE).to_string()}>
-                        {
-                            let now = Instant::now();
-                            let link = self.core_link.clone();
-                            if let Some(link) = &link
-                                && let Some(wait) = self.downloads.poll_with(link, Some(&self.config), now)
+            if !models_dialog {
+                page.section(ui, sections::MODEL_DOWNLOADS, |ui, page| {
+                    segal_cpui::view!(ui, theme, {
+                        <setting_group title={&tr!(model_text::TITLE).to_string()}>
                             {
-                                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+                                open_transcription = self.show_model_catalog(ui, theme, &mut |control| page.tab_stop(control));
+                                self.downloads.reveal_catalog(ui, page);
+                                self.downloads.register_scroll_anchors(page);
                             }
-                            self.downloads.use_devices(&self.config);
-                            let mut open_page = || { open_transcription = true; };
-                            self.downloads.show_with_config_and_navigation(
-                                ui,
-                                theme,
-                                Some(&self.config),
-                                link.as_deref(),
-                                self.platform.urls.as_ref(),
-                                now,
-                                &mut |control| page.tab_stop(control),
-                                Some(&mut open_page),
-                            );
-                            self.downloads.reveal_catalog(ui, page);
-                            self.downloads.register_scroll_anchors(page);
-                        }
-                    </setting_group>
+                        </setting_group>
+                    });
                 });
-            });
+            }
             // The models of one's own: registered under a name, used next to the catalog's.
             // Showing them only reads the registrations.
             let now = Instant::now();
@@ -5351,7 +5381,7 @@ impl SettingsApp {
                 Some(&self.config),
                 Some(&mut open_page),
             );
-        } else if page.id() != PageId::AdvancedSettings
+        } else if !models_dialog && page.id() != PageId::AdvancedSettings
             && self.downloads.bundled_proposal().is_open_or_pending()
             && can_surface_proposal(ui, dl_key)
         {

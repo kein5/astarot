@@ -29,12 +29,14 @@ The main window opens on the graph. A sidebar stands at its left and a bottom ba
 |---|---|
 | Sidebar, list | Chooses, starts, finds and arranges workflows ([The list of workflows](#the-list-of-workflows)). The search is at the right end of the first row. A press on the heading folds the list, as the arrow at its right end shows, and "+" appears beside the arrow (decided on 2026-12-24) |
 | Sidebar, setup card | Shows how far the setup is, above the page buttons, until it is dismissed. It is folded when the app starts, and is then an icon in as many parts as there are steps, a bar, the count of the features that are ready, such as "0/4", and an arrow. The tooltip says that they are of the setup and gives the next step. A press on the row, or Enter or Space on the arrow, unfolds it: "Dismiss setup card" appears as an icon beside the arrow, and below the row stand the shortcut to the setting the next step waits for and "Review setup" (decided on 2026-12-23). In the collapsed sidebar the card is a disc that opens the setup status |
-| Sidebar, page buttons | Open the log (UC-27 in [Use cases](use-cases.md)) above the separator, or Hotkeys, Resources and Settings below it. The open sidebar has their names beside the icons, the collapsed one the icons alone, in the same places (decided on 2026-12-23). In the collapsed sidebar, the workflows share one icon: its mark shows the state of the one that is on, its tooltip gives the name and the state, and pressing it opens the list as a page. The open sidebar has the heading "Workflows" there, without the icon (decided on 2026-12-24) |
+| Sidebar, page buttons | Open the log (UC-27 in [Use cases](use-cases.md)) above the separator, or Models, Hotkeys, Resources and Settings below it. The open sidebar has their names beside the icons, the collapsed one the icons alone, in the same places (decided on 2026-12-23). In the collapsed sidebar, the workflows share one icon: its mark shows the state of the one that is on, its tooltip gives the name and the state, and pressing it opens the list as a page. The open sidebar has the heading "Workflows" there, without the icon (decided on 2026-12-24) |
 | Commands above the canvas | At the upper left, the open workflow in one group (decided on 2026-12-23): its mark, its name with a dot while it has unsaved edits, "Save workflow" and "Apply this route" as icons, and a menu to rename or duplicate it or to discard its changes. The two icons keep their places: the step that comes next has the accent, and one with nothing to do now is faint and gives the reason in its tooltip. The tooltip of the name has the whole name and the state in words. The group is as wide for every workflow, so that what stands after it does not move. Then "Add node" as a button of its own, and undo, redo and search in one group (decided on 2026-12-23). In a narrow window the name is cut and "Add node" shows its icon alone, and then the commands go on a second line. A window too low for that keeps one line in view and scrolls to the rest. The [language preset of the workflow](#language-preset-of-the-workflow) is at the right end |
 | Commands over the canvas, lower left (decided on 2026-12-23) | Zoom in and out with the percentage between them, which returns to 100%, fit all nodes, center the selected node, and a menu for the wheel's behavior and the flow animation |
 | Bottom bar | One low line with what concerns the whole app, at its right: [notices and warnings](#notices-and-warnings), the icons of [what is live](#what-is-live), the bell with the notices so far, ASTAROT's output mute, and "Stop all" at the end. The settings have no mute in it |
 
-Hotkeys, Resources and Settings open over the current screen. Close the dialog to return to it. From the log, open a workflow row to return to the graph. Escape closes an open log entry first.
+Models, Hotkeys, Resources and Settings open over the current screen. Close the dialog to return to it. From the log, open a workflow row to return to the graph. Escape closes an open log entry first.
+
+Models shows the catalog from Advanced settings. Opening the catalog or reviewing a model does not start a download. Escape closes the review first, then the catalog.
 
 F6 moves the keyboard from one area of the window to the next, and Shift+F6 to the one before (decided on 2026-12-24). After the last area comes the first. The areas, in their order, and where the keyboard goes in each:
 
@@ -335,7 +337,7 @@ The applied workflow is not remembered. After a launch, the default workflow is 
 
 ## Stop all
 
-"Stop all" is in the bottom bar, the control panel and the tray menu, and can have a hotkey (`stop_all`, unassigned at first). The bottom bar remains available over graph dialogs. Hotkeys, Resources and Settings have no bottom bar.
+"Stop all" is in the bottom bar, the control panel and the tray menu, and can have a hotkey (`stop_all`, unassigned at first). The bottom bar remains available over graph dialogs. Models, Hotkeys, Resources and Settings have no bottom bar.
 
 It requires a confirmation before stopping anything (decided on 2026-12-23), because it also ends recordings to files. Instead of opening a confirmation dialog, both the desktop (bottom bar and control panel) and VR (the wrist launcher's "Stop all" button and running workflow rows on the VR panel) swap the pressed control in place into a danger-colored confirmation button for 5 seconds (decided on 2026-12-25). The armed button shows remaining time with a shrinking bar (no numeric countdown) and ignores a second press during the first 0.4 seconds to prevent accidental double-click confirmation. Pressing again within 5 seconds executes the stop; letting 5 seconds pass or pressing Escape (on desktop) restores the original button. The bottom bar, the switch of a running workflow, the control panel, the tray menu, the hotkey and the VR wrist launcher all enter this inline confirmation state. Until the user confirms it, everything keeps running. The hotkey and the tray menu bring the main window to the front to arm the button, or the control panel if confirmation is already armed there. The main window holds one confirmation at a time: this one takes the place of the question about [unsaved edits](#editing-and-saving), and the edits stay as they are. When the user quits or restarts the app instead, that inline confirmation takes the place of this one.
 
@@ -417,12 +419,14 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 |---|---|
 | サイドバーの一覧 | ワークフローを選ぶ、始める、探す、並べ替える（[ワークフローの一覧](#ワークフローの一覧)）。検索は最上段の右端に置く。見出しを押すと一覧を折り畳む。右端の矢印がそれを示し、その隣に「+」が出る（2026-12-24の決定） |
 | サイドバーの準備カード | 初回設定の進み具合を、ページのボタンの上に示す。閉じると出なくなる。アプリの起動時は畳んだ状態で、手順の数に分かれた丸いアイコン、進み具合の棒、使える機能の数（「0/4」など）、矢印だけを出す。何の進み具合かと次の手順は、ツールチップで示す。この行を押すか、矢印の上でEnterかスペースを押すと開く。開くと、矢印の隣に「初回設定を閉じる」のアイコンが、行の下に次の手順の設定への近道と「設定状況を見る」が出る（2026-12-23の決定）。畳んだサイドバーでは丸い印になり、押すと設定状況を開く |
-| サイドバーのページのボタン | 区切り線の上に「ログ」（[ユースケース](use-cases.md)のUC-27）、下に「ホットキー」「リソース」「設定」を置く。サイドバーを広げているときはアイコンの横に名前を出し、畳んだときはアイコンだけにする。アイコンの位置は変わらない（2026-12-23の決定）。畳んだサイドバーでは、ワークフローを1つのアイコンにまとめる。印がオンのワークフローの状態を、ツールチップが名前と状態を示し、押すと一覧のページが開く。広げたサイドバーでは、同じ所に見出しの「ワークフロー」を出し、アイコンは付けない（2026-12-24の決定） |
+| サイドバーのページのボタン | 区切り線の上に「ログ」（[ユースケース](use-cases.md)のUC-27）、下に「モデル」「ホットキー」「リソース」「設定」を置く。サイドバーを広げているときはアイコンの横に名前を出し、畳んだときはアイコンだけにする。アイコンの位置は変わらない（2026-12-23の決定）。畳んだサイドバーでは、ワークフローを1つのアイコンにまとめる。印がオンのワークフローの状態を、ツールチップが名前と状態を示し、押すと一覧のページが開く。広げたサイドバーでは、同じ所に見出しの「ワークフロー」を出し、アイコンは付けない（2026-12-24の決定） |
 | キャンバスの上のコマンド | 左上に、開いているワークフローを1つの群にまとめる（2026-12-23の決定）。状態の印、名前（未保存の編集がある間は点が付く）、アイコンの「ワークフローを保存」と「この経路を適用」、名前の変更・複製・変更の破棄を選ぶメニューが並ぶ。2つのアイコンは位置を変えない。次にすることに強調色を付け、いまできることがないものは薄くして、理由をツールチップに出す。名前のツールチップには、名前の全体と状態の言葉を出す。群の幅はどのワークフローでも同じで、後ろに並ぶものは動かない。続いて、独立したボタンの「ノードを追加」と、1つの群にまとめた元に戻す、やり直す、検索が並ぶ（2026-12-23の決定）。狭いウィンドウでは名前を縮め、「ノードを追加」をアイコンだけにし、それでも足りなければ2行にする。2行にする高さもないウィンドウでは1行だけを見せ、残りはスクロールで出す。右端に[ワークフローの言語プリセット](#ワークフローの言語プリセット)がある |
 | キャンバスの左下のコマンド（2026-12-23の決定） | 拡大と縮小、そのあいだの倍率（押すと100%に戻る）、すべてのノードを表示、選んだノードを中央に表示、ホイールの働きと流れの表示を選ぶメニュー |
 | ボトムバー | 低い1行の帯。アプリ全体に関わるものを右に並べる。[通知と警告](#通知と警告)、[いま生きている入出力](#いま生きている入出力)のアイコン、これまでの通知を出すベル、ASTAROTの音声出力のミュート、右端に「すべて停止」。設定ではミュートを出さない |
 
-「ホットキー」「リソース」「設定」は現在の画面に重ねて開く。閉じると元の画面に戻る。「ログ」ではワークフローの行を押すとグラフに戻る。「ログ」で行を開いているときは、Escで先にその行を閉じる。
+「モデル」「ホットキー」「リソース」「設定」は現在の画面に重ねて開く。閉じると元の画面に戻る。「ログ」ではワークフローの行を押すとグラフに戻る。「ログ」で行を開いているときは、Escで先にその行を閉じる。
+
+「モデル」は「高度な設定」と同じモデルカタログを表示する。一覧や取得内容の確認画面を開くだけではダウンロードを開始しない。Escで確認画面を閉じ、もう一度押すと一覧を閉じる。
 
 F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領域へ、フォーカスが移る（2026-12-24の決定）。最後の領域の次は最初に戻る。領域の順番と、それぞれでフォーカスが移る先は次のとおり。
 
@@ -731,7 +735,7 @@ VOICEVOX、COEIROINK、AivisSpeech、SHAREVOXのノードは、そのエンジ�
 
 ## すべて停止
 
-「すべて停止」はボトムバー、操作パネル、トレイメニューにある。ホットキーも割り当てられる（`stop_all`。初めは未割り当て）。グラフのダイアログを開いている間もボトムバーを使える。「ホットキー」「リソース」「設定」のダイアログにはボトムバーを置かない。
+「すべて停止」はボトムバー、操作パネル、トレイメニューにある。ホットキーも割り当てられる（`stop_all`。初めは未割り当て）。グラフのダイアログを開いている間もボトムバーを使える。「モデル」「ホットキー」「リソース」「設定」のダイアログにはボトムバーを置かない。
 
 ファイルへの記録も一緒に終わるので、止める前に確認を挟む（2026-12-23の決定）。デスクトップ画面（ボトムバー・操作パネル）とVR（手首ランチャーの「すべて停止」ボタン・VRのパネルの動作中ワークフロー行）のいずれも確認ダイアログを開かず、その場のボタン自体を5秒間だけ危険色の確認ボタンへ差し替える（2026-12-25の決定）。確認ボタンには残り時間を減っていくバーで表示し、連打による誤確定を防ぐため差し替え直後の0.4秒間は2回目の押下を受け付けない。5秒以内に押すと実行し、5秒経つかデスクトップでEscキーを押すと元のボタンに戻る。ボトムバー、動作中のワークフローのスイッチ、操作パネル、トレイメニュー、ホットキー、VR手首ランチャーのどれから押しても同じ確認状態へ入る。利用者が確定するまで何も止めない。ホットキーとトレイメニューはメインウィンドウを前に出して確認を出し、操作パネルに確認が出ているときは操作パネルを前に出す。メインウィンドウに出す確認は一度に1つである。[未保存の編集](#編集と保存)の確認中に押すと、編集をそのまま残してこの確認に替わる。この確認中にアプリの終了か再起動を選ぶと、そちらの確認に替わる。
 

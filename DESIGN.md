@@ -197,7 +197,7 @@ Separate the sidebar and graph with space over a darker background. Reserve outl
 
 ### Sidebar
 
-Keep the sidebar toggle at the top left, above the workflow heading. Use the same sidebar icon and hit area when expanded and collapsed. Open the graph from a workflow row. Put Log just above the separator at the bottom. Group Hotkeys, Resources and Settings below one Segal separator at the bottom. Each opens a dialog over the current screen. Hotkeys lists the bindings. Edit them on the Hotkeys page in Settings.
+Keep the sidebar toggle at the top left, above the workflow heading. Use the same sidebar icon and hit area when expanded and collapsed. Open the graph from a workflow row. Put Log just above the separator at the bottom. Group Models, Hotkeys, Resources and Settings below one Segal separator at the bottom. Each opens a dialog over the current screen. Models opens the same catalog as the link in Resources. Hotkeys lists the bindings. Edit them on the Hotkeys page in Settings.
 
 A workflow has a row of one line, 52px tall at 100%. It shows a mark for the state, the name and the switch. The row, the mark and the switch keep their size and place in every state. Show the grip and position only during a move.
 
@@ -260,7 +260,7 @@ Commands that change only how the graph is seen stand in a group over the canvas
 
 The bottom bar holds what concerns the whole app:
 
-- Stop all is a red square at the far right. Its scope is in its tooltip. It remains available over graph dialogs. The Hotkeys, Resources and Settings dialogs omit both Stop all and Mute.
+- Stop all is a red square at the far right. Its scope is in its tooltip. It remains available over graph dialogs. The Models, Hotkeys, Resources and Settings dialogs omit both Stop all and Mute.
 - ASTAROT's output mute sits next to Stop all. It can affect the virtual microphone, and its setting persists separately from workflows.
 - Notifications open from a bell.
 - The inputs and outputs in use are shown as icons alone, with their words in the tooltip and the accessible name (decided on 2026-12-23), so the user sees what is taken in and who can hear or read what goes out. Leave this area blank while nothing is live, and keep its status accessible to screen readers.
@@ -676,7 +676,7 @@ UIの大きさに合わせて40%から200%まで変わります。あいだの�
 
 ### サイドバー
 
-サイドバーの開閉ボタンは見出しの上の左端に置きます。開いても畳んでも同じアイコンを使い、押せる範囲を動かしません。ワークフローの行を押すとグラフが開きます。「ログ」は下部の区切り線のすぐ上に置きます。下部にはSegalの区切り線を1本引き、その下に「ホットキー」「リソース」「設定」を並べます。いずれも現在の画面の上にダイアログを開きます。「ホットキー」では割り当てを確認できます。変更は「設定」の「ホットキー」で行います。
+サイドバーの開閉ボタンは見出しの上の左端に置きます。開いても畳んでも同じアイコンを使い、押せる範囲を動かしません。ワークフローの行を押すとグラフが開きます。「ログ」は下部の区切り線のすぐ上に置きます。下部にはSegalの区切り線を1本引き、その下に「モデル」「ホットキー」「リソース」「設定」を並べます。いずれも現在の画面の上にダイアログを開きます。「モデル」では「リソース」のリンク先と同じモデルカタログを開きます。「ホットキー」では割り当てを確認できます。変更は「設定」の「ホットキー」で行います。
 
 ワークフローの行は1段で、高さは100%で52pxです。状態の印と名前とスイッチを並べます。
 
@@ -747,7 +747,7 @@ UIの大きさに合わせて40%から200%まで変わります。あいだの�
 
 下部バーにはアプリ全体に関わるものを置きます。
 
-- 「すべて停止」は右端の赤い四角です。止まる範囲はツールチップに書きます。グラフのダイアログを開いていても押せます。「ホットキー」「リソース」「設定」のダイアログには「すべて停止」とミュートを置きません。
+- 「すべて停止」は右端の赤い四角です。止まる範囲はツールチップに書きます。グラフのダイアログを開いていても押せます。「モデル」「ホットキー」「リソース」「設定」のダイアログには「すべて停止」とミュートを置きません。
 - ASTAROTの音声出力のミュートは「すべて停止」の隣に置きます。仮想マイクにも影響することがあり、設定はワークフローとは別に保存します。
 - 通知はベルのアイコンから開きます。
 - 使っている入力と出力はアイコンだけで示し、言葉はツールチップと読み上げ名に入れます（2026-12-23の決定）。何を取り込んでいるか、誰に聞こえるか、誰が読めるかが分かるようにします。何も動いていないときは空白にし、状態は読み上げで分かるようにします。

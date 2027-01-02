@@ -585,8 +585,8 @@ fn an_open_entry_that_gives_way_leaves_the_page_as_if_it_was_closed() {
 }
 
 /// The bounds of the buttons of the sidebar's pages, from the top.
-fn page_buttons(stage: &Stage<SettingsApp>) -> [cpui::accesskit::Rect; 3] {
-    [ng::sidebar::LOG, ng::sidebar::RESOURCES, ng::sidebar::SETTINGS]
+fn page_buttons(stage: &Stage<SettingsApp>) -> [cpui::accesskit::Rect; 5] {
+    [ng::sidebar::LOG, ng::sidebar::MODELS, astarot_ui::settings_frame::PageId::Hotkeys.label(), ng::sidebar::RESOURCES, ng::sidebar::SETTINGS]
         .map(|key| stage.node(Role::Button, &key.to_string()).bounds().expect("bounds"))
 }
 
@@ -616,6 +616,10 @@ fn the_sidebar_keeps_its_page_buttons_in_one_column_on_every_page_and_in_both_wi
             // Folding takes the names away and moves none of the buttons.
             assert_eq!(page_buttons(&stage).map(|page| (page.y0, page.y1)), wide.map(|page| (page.y0, page.y1)), "{name} at {scale}%, folded");
             assert!(selected(&stage), "{name} at {scale}%, folded");
+            stage.click(Role::Button, &ng::sidebar::MODELS.to_string());
+            assert!(stage.labels(Role::Dialog).contains(&ng::sidebar::MODELS.to_string()));
+            stage.key(Key::Escape);
+            assert!(selected(&stage), "closing Models returns to the log at {scale}%");
             shot(&stage, &format!("sidebar-{name}-{scale}-folded.png"));
             stage.click(Role::Button, &ng::sidebar::EXPAND.to_string());
             stage.key(Key::Escape);

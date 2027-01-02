@@ -4907,6 +4907,7 @@ node_graph:
         checklist: "設定状況を見る"
         close_setup: "初回設定を閉じる"
         show_setup: "初回設定を表示"
+        models: "モデル"
         catalog: "モデルカタログ"
         report: "停止結果"
         plugin_actions: "プラグイン操作"

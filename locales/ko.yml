@@ -4896,6 +4896,7 @@ node_graph:
         checklist: "검토 설정"
         close_setup: "Dismiss 설정 카드"
         show_setup: "설정 카드 보기"
+        models: "모델"
         catalog: "모델 카탈로그"
         report: "결과 멈추기"
         plugin_actions: "플러그인 행동"

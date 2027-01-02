@@ -2347,14 +2347,14 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         }
         // One above the other in one column, with the list open as in the rail, and above the
         // bottom bar.
-        let pages = [ng::sidebar::LOG, PageId::Hotkeys.label(), ng::sidebar::RESOURCES, ng::sidebar::SETTINGS].map(|key| button(&key.to_string()));
+        let pages = [ng::sidebar::LOG, ng::sidebar::MODELS, PageId::Hotkeys.label(), ng::sidebar::RESOURCES, ng::sidebar::SETTINGS].map(|key| button(&key.to_string()));
         assert!(pages[0].y1 < pages[1].y0);
         for pair in pages[1..].windows(2) {
             assert_eq!((pair[0].x0, pair[0].x1), (pair[1].x0, pair[1].x1), "{shot}");
             assert_eq!(pair[1].y0 - pair[0].y1, 4., "{shot}");
         }
         assert!(pages.iter().all(|page| page.width() >= 32. && page.height() >= 32.), "{shot}: {pages:?}");
-        assert!(pages[3].y1 <= f64::from(h) - 40., "{shot} {pages:?}");
+        assert!(pages[4].y1 <= f64::from(h) - 40., "{shot} {pages:?}");
         let pages_top = pages[0].y0;
         if matches!(shot, "sidebar-scale200" | "four-scale200") {
             assert_eq!(host.view.current_plan_id(), 0);
@@ -2368,8 +2368,8 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                             .is_some_and(|b| b.y0 >= 0. && b.y1 <= pages_top && b.height() == 88.)
                 })
                 .count();
-            // The default workflow matches this filter too.
-            assert_eq!(visible, 4, "{shot}");
+            // Five pinned buttons leave three complete 88 px rows, including the default.
+            assert_eq!(visible, 3, "{shot}");
             let first = button("1 / 101  ");
             let second = button("2 / 101  ");
             assert_eq!(second.y0 - first.y0, 88.);
@@ -4046,6 +4046,43 @@ fn stop_report_lists_all_five_results() {
 }
 
 #[test]
+fn sidebar_models_opens_the_catalog_and_escape_leaves_the_review_before_the_list() {
+    let _lang = astarot_i18n::testing::use_language("en");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 900., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 5);
+    let previous = app.settings_frame().page();
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::MODELS.to_string());
+    let deadline = Instant::now() + TIMEOUT;
+    let first = loop {
+        step_frames(&mut ctx, &mut target, &mut app, 2);
+        if let Some(label) = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+            let label = n.label()?;
+            (n.role() == Role::Button && label.starts_with("Review download (") && n.bounds()?.height() > 10.).then(|| label.to_owned())
+        }) { break label; }
+        assert!(Instant::now() < deadline, "no model available for review");
+    };
+    assert!(sidebar_dialog_open(&ctx, ng::sidebar::MODELS));
+    assert!(app.is_graph_workspace());
+    assert_eq!(app.settings_frame().page(), previous);
+    click_access_node(&mut ctx, &mut target, &mut app, &first);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert!(app.downloads_mut().reviewed().is_some());
+    assert!(!app.downloads_mut().is_busy());
+    ctx.input.push_key(Key::Escape);
+    step_frames(&mut ctx, &mut target, &mut app, 5);
+    assert!(app.downloads_mut().reviewed().is_none());
+    assert!(sidebar_dialog_open(&ctx, ng::sidebar::MODELS));
+    dismiss_sidebar_dialog(&mut ctx, &mut target, &mut app);
+    assert!(!app.downloads_mut().is_busy());
+    assert!(app.is_graph_workspace());
+    run.shutdown();
+}
+
+#[test]
 fn sidebar_shortcut_opens_hotkeys_above_resources() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
@@ -4068,7 +4105,10 @@ fn sidebar_shortcut_opens_hotkeys_above_resources() {
         let button = |label: &str| tree.nodes.iter().find_map(|(_, n)| {
             (n.role() == Role::Button && n.label() == Some(label)).then(|| n.bounds()).flatten()
         }).unwrap();
+        let models = button(&ng::sidebar::MODELS.to_string());
         let shortcut = button(&name);
+        assert!(models.y1 <= shortcut.y0);
+        assert_eq!((models.x0, models.x1, models.height()), (shortcut.x0, shortcut.x1, shortcut.height()));
         let resources = button(&ng::sidebar::RESOURCES.to_string());
         assert!(shortcut.y1 <= resources.y0);
         assert_eq!((shortcut.x0, shortcut.x1, shortcut.height()), (resources.x0, resources.x1, resources.height()));
@@ -4208,7 +4248,7 @@ fn the_graph_the_resources_and_the_settings_share_one_sidebar() {
 
         let viewport = app.node_graph().canvas.viewport;
         save_offscreen_png(&target, &format!("sidebar-{width}.png"));
-        for (key, shot) in [(resources, "resources"), (settings, "settings"), (PageId::Hotkeys.label(), "hotkeys")] {
+        for (key, shot) in [(ng::sidebar::MODELS, "models"), (resources, "resources"), (settings, "settings"), (PageId::Hotkeys.label(), "hotkeys")] {
             if key == resources {
                 open_resources(&mut ctx, &mut target, &mut app);
             } else {
@@ -4315,6 +4355,7 @@ fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_anoth
             step_frames(&mut ctx, &mut target, &mut app, 4);
         }
         let both = [
+            (ng::sidebar::MODELS, IconName::Cube, side),
             (PageId::Hotkeys.label(), IconName::Keyboard, side),
             (ng::sidebar::RESOURCES, IconName::Layers, side),
             (ng::sidebar::SETTINGS, IconName::Settings, side),
@@ -4399,7 +4440,7 @@ fn the_page_buttons_stand_one_above_the_other_open_and_folded() {
             for fold in [ng::sidebar::COLLAPSE, ng::sidebar::EXPAND] {
                 let at = format!("{percent}%, {screen:?}, {fold}");
                 let toggle = button(&ctx, fold).unwrap_or_else(|| panic!("{at}: no fold button"));
-                let pages = [PageId::Hotkeys.label(), ng::sidebar::RESOURCES, ng::sidebar::SETTINGS].map(|key| button(&ctx, key).expect("a page button"));
+                let pages = [ng::sidebar::MODELS, PageId::Hotkeys.label(), ng::sidebar::RESOURCES, ng::sidebar::SETTINGS].map(|key| button(&ctx, key).expect("a page button"));
                 assert!(pages.windows(2).all(|pair| pair[1].y0 >= pair[0].y1), "{at}: {pages:?}");
                 for page in pages {
                     if fold == ng::sidebar::COLLAPSE {
@@ -4426,7 +4467,7 @@ fn the_resources_and_the_settings_stay_inside_the_smallest_window() {
     for language in ["ja", "en"] {
         let _lang = astarot_i18n::testing::use_language(language);
         let run = TestRealtime::start();
-        for screen in [ng::sidebar::RESOURCES, ng::sidebar::SETTINGS] {
+        for screen in [ng::sidebar::MODELS, ng::sidebar::RESOURCES, ng::sidebar::SETTINGS] {
             let mut app = run.build_app();
             let mut ctx = Context::new(app.theme().to_cpui_theme());
             ctx.set_window_focused(true);

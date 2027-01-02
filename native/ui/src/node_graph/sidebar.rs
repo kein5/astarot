@@ -120,6 +120,7 @@ pub(super) struct Sidebar {
     return_plus: bool,
     return_resources: bool,
     return_settings: bool,
+    return_models: bool,
     return_hotkeys: bool,
     return_log: bool,
     log: super::log_page::LogPage,
@@ -359,6 +360,7 @@ impl NodeGraphViewState {
         if left {
             // The keyboard is where the user picked the other screen.
             self.sidebar.return_settings = false;
+            self.sidebar.return_models = false;
             self.sidebar.return_hotkeys = false;
             self.sidebar.return_resources = false;
             ui.request_repaint();
@@ -407,7 +409,8 @@ impl NodeGraphViewState {
         let reserved = (164. + setup) * scale + pages;
         let tight = cx.height < reserved;
         // Too low a window for the page buttons and a row: they scroll with the rest.
-        let low = cx.height < rail::PAGES * (column.side + rail::GAP) + 100.;
+        // Short windows omit the search row. Otherwise reserve the scaled heading too.
+        let low = cx.height < pages + if short { column.side + 20. } else { 100. * scale };
         let changed = self.sidebar.compact != compact;
         if changed && !self.sidebar.collapsed {
             actions.push(NodeGraphAction::AutoWidth);
@@ -685,6 +688,13 @@ impl NodeGraphViewState {
                 self.sidebar.page = Page::Log;
             }
             segal_cpui::separator(ui, theme);
+            let models = page(ui, IconName::Cube, words::MODELS, false);
+            returns(ui, &models, &mut self.sidebar.return_models);
+            self.sidebar.note(&models);
+            if models.clicked() && !blocked {
+                self.sidebar.return_models = !in_settings;
+                actions.push(NodeGraphAction::OpenModelDialog);
+            }
             let hotkeys = page(ui, IconName::Keyboard, PageId::Hotkeys.label(), false);
             returns(ui, &hotkeys, &mut self.sidebar.return_hotkeys);
             self.sidebar.note(&hotkeys);
