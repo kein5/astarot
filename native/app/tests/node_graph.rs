@@ -3463,7 +3463,7 @@ fn sidebar_dialogs_yield_focus_to_stop_and_quit_confirmation() {
     ctx.set_window_focused(true);
     let mut target = offscreen_with_jp_fonts(1280., 800., 1.);
     step_frames(&mut ctx, &mut target, &mut app, 5);
-    for key in [ng::sidebar::SETTINGS, ng::sidebar::RESOURCES, PageId::Hotkeys.label()] {
+    for key in [ng::sidebar::MODELS, ng::sidebar::SETTINGS, ng::sidebar::RESOURCES, PageId::Hotkeys.label()] {
         for (command, label) in [
             (AppCommand::StopAll, flow_text::CONFIRM_STOP_ALL),
             (AppCommand::Quit, astarot_i18n::keys::cpui::safeguard::CONFIRM_QUIT),
@@ -5691,7 +5691,7 @@ fn whole_workflow_rows(rows: &[cpui::accesskit::Rect], bottom: f64) -> usize {
 fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
     let _lang = astarot_i18n::testing::use_language("ja");
     // Count whole rows, including the default. The 320 px window uses the automatic rail.
-    for (height, scale, expected) in [(720., 100, 7), (720., 200, 4), (480., 100, 3), (320., 100, 0)] {
+    for (height, scale, expected) in [(720., 100, 6), (720., 200, 3), (480., 100, 2), (320., 100, 0)] {
         let run = TestRealtime::start();
         let core = run.realtime.backend().core();
         core.config().set("UI_SCALING", json!(scale)).unwrap();
@@ -5725,14 +5725,14 @@ fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
             let button = |key: astarot_i18n::Key| tree.nodes.iter().find_map(|(_, n)| {
                 (n.role() == Role::Button && n.label()? == key.to_string()).then(|| n.bounds()).flatten()
             }).unwrap_or_else(|| panic!("{height} {scale} {state} missing {key}"));
-            let pages = [button(ng::sidebar::LOG), button(ng::sidebar::SETTINGS), button(flow_text::STOP_ALL)];
+            let pages = [button(ng::sidebar::LOG), button(ng::sidebar::MODELS), button(ng::sidebar::SETTINGS), button(flow_text::STOP_ALL)];
             let rows = tree.nodes.iter().filter_map(|(_, n)| {
                 n.label()?.contains(" / 17  ").then(|| n.bounds()).flatten()
             }).collect::<Vec<_>>();
             eprintln!("pages {height} {scale} {state} {pages:?} rows {rows:?}");
             let visible = whole_workflow_rows(&rows, pages[0].y0 - 4.);
             assert_eq!(visible, if state.ends_with("rail") { 0 } else { expected });
-            assert_eq!(pages[2].x1, 1268.);
+            assert_eq!(pages[3].x1, 1268.);
             if height == 320. { break; }
             assert_eq!(app.node_graph().metrics.panel_rect.is_some(), state.starts_with("detail"));
             let rail = state.ends_with("rail");
@@ -5745,7 +5745,7 @@ fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
             assert_eq!((fold.width(), fold.height()), (side, side));
             pointer.get_or_insert(((fold.x0 + 12.) as f32, (fold.y0 + 12.) as f32));
             // Folding takes the names of the pages away and leaves their icons in place.
-            assert!(pages[..2].iter().all(|page| page.x0 <= fold.x0 + 1. && if rail { page.x1 == fold.x1 } else { page.x1 > fold.x1 + 100. }), "{pages:?}");
+            assert!(pages[..3].iter().all(|page| page.x0 <= fold.x0 + 1. && if rail { page.x1 == fold.x1 } else { page.x1 > fold.x1 + 100. }), "{pages:?}");
             let kept = (fold, pages.map(|page| (page.y0, page.y1)));
             assert_eq!(baseline.get_or_insert(kept), &kept);
         }
