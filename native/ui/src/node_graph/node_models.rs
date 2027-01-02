@@ -368,7 +368,7 @@ impl NodeModels {
             let whose_hint = whose.to_string();
             ui.row().w_fill().py(theme.spacing.xsmall).gap(theme.spacing.small).items_center().justify_end().children(|ui| {
                 crate::resources_page::info(ui, theme, &catalog_label, &whose_hint);
-                if ui.button(&catalog_label).small().outline().clicked() {
+                if segal_cpui::text_link(ui, theme, &catalog_label, None).clicked() {
                     *action = Some(InspectorAction::Catalog);
                 }
             });

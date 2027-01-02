@@ -572,8 +572,33 @@ pub fn button_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, wr
     pressed
 }
 
-/// A row that leads to another page of the settings: what is set there, and the button that
-/// opens it. Answers whether the button was pressed.
+/// Navigation link styled identically to [`segal_cpui::text_link`] (`small().link()` with a
+/// trailing `>` chevron), while allowing a distinct accessible name and row description.
+pub(crate) fn text_link_labeled(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    words: &str,
+    aria_label: &str,
+    description: Option<&str>,
+) -> cpui::Response {
+    let quiet = cpui::Theme {
+        accent: theme.palette.secondary_text,
+        accent_hover: theme.palette.text,
+        ..ui.theme()
+    };
+    ui.with_theme(quiet, |ui| {
+        ui.button(words)
+            .small()
+            .link()
+            .icon_end(IconName::ChevronRight)
+            .aria_label(aria_label)
+            .row_description(description)
+            .response()
+    })
+}
+
+/// A row that leads to another page of the settings: what is set there, and the link that
+/// opens it. Answers whether the link was pressed.
 pub fn page_pointer(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, label: &str, description: Option<&str>, action: &str) -> bool {
     let mut pressed = false;
     setting_row_trailing(
@@ -583,9 +608,9 @@ pub fn page_pointer(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, 
         description,
         TrailingControl::Button,
         |ui| {
-            // The button says where it leads; its row says what is set there.
+            // The link says where it leads; its row says what is set there.
             let said = [label, action].join(": ");
-            let response = ui.button(action).small().ghost().aria_label(&said).row_description(description).response();
+            let response = text_link_labeled(ui, theme, action, &said, description);
             page.tab_stop(&response);
             pressed = response.clicked();
             response.focused()
