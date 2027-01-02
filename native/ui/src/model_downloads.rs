@@ -2109,15 +2109,8 @@ impl ModelDownloads {
         let help = Key::find(&format!("model_catalog.group_help.{target}")).map(|key| key.to_string());
         let mut action = RowAction::default();
         ui.key(("model-group", target), |ui| {
-            ui.row().items_start().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                ui.column().w_fill().children(|ui| {
-                    fold(ui, theme, &heading, open, |ui| {
-                        action = self.show_rows(ui, theme, config, link, stops, Some(&ids));
-                    });
-                });
-                if let Some(help) = &help {
-                    stops(&crate::resources_page::info(ui, theme, &group, help));
-                }
+            segal_cpui::fold_with_hint(ui, theme, &heading, help.as_deref(), open, |ui| {
+                action = self.show_rows(ui, theme, config, link, stops, Some(&ids));
             });
         });
         action
@@ -2820,13 +2813,13 @@ impl ModelDownloads {
                             });
                         }
 
-                        crate::first_run::wrapped_checkbox(ui, theme, &mut review.consent, &text::CONSENT.to_string(), false);
+                        segal_cpui::checkbox(ui, theme, &text::CONSENT.to_string(), &mut review.consent, false, false);
                         // One more box per restriction, each ticked on its own. A kind without words
                         // has no box, so it can never be acknowledged.
                         for kind in model.restrictions.iter().filter(|kind| RESTRICTIONS.contains(&kind.as_str())) {
                             let Some(words) = model.restriction_words(kind, "acknowledge") else { continue };
                             let mut ticked = review.acknowledged.contains(kind);
-                            if crate::first_run::wrapped_checkbox(ui, theme, &mut ticked, &words, false).changed() {
+                            if segal_cpui::checkbox(ui, theme, &words, &mut ticked, false, false).changed() {
                                 if ticked {
                                     review.acknowledged.insert(kind.clone());
                                 } else {
@@ -2836,7 +2829,7 @@ impl ModelDownloads {
                         }
                         let agreed = can_start(&model, review.consent, &review.acknowledged);
                         let (back_words, start_words) = (text::BACK.to_string(), text::START.to_string());
-                        (back, start) = review_buttons(ui, theme.spacing.small, &back_words, &start_words, agreed, busy);
+                        (back, start) = review_buttons(ui, theme, &back_words, &start_words, agreed, busy);
                     }
                 </col>
             });

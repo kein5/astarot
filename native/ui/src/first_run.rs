@@ -558,7 +558,7 @@ impl FirstRun {
                         }
                         let mut all = everything;
                         let all_words = tr!(text::uses::EVERYTHING).to_string();
-                        let response = wrapped_checkbox(ui, theme, &mut all, &all_words, false);
+                        let response = segal_cpui::checkbox(ui, theme, &all_words, &mut all, false, false);
                         if response.changed() {
                             toggled = Some(Purpose::All);
                         }
@@ -594,7 +594,7 @@ impl FirstRun {
                 })
                 .collect();
             let words = tr!(text::uses::DISPLAY_DEFAULTS, items = items.join(&separator)).to_string();
-            wrapped_checkbox(ui, theme, &mut self.display_ticked, &words, false);
+            segal_cpui::checkbox(ui, theme, &words, &mut self.display_ticked, false, false);
         }
 
         // The host saves card visibility locally, even without a core link.
@@ -1274,32 +1274,6 @@ fn page_button_label(page: PageId, action: Option<String>) -> String {
     }
 }
 
-/// A checkbox whose label wraps inside its container instead of overflowing the dialog's edge.
-/// Clicking anywhere on the label toggles the checkbox and moves keyboard focus to it.
-pub(crate) fn wrapped_checkbox(ui: &mut Ui<'_>, theme: &SegalTheme, checked: &mut bool, words: &str, disabled: bool) -> cpui::Response {
-    let (mut response, target) = ui
-        .row()
-        .w_fill()
-        .gap(theme.spacing.small)
-        .items_start()
-        .disabled(disabled)
-        .children_with_response(|ui| {
-            let response = ui.checkbox(checked, "").aria_label(words).disabled(disabled).response();
-            let color = if disabled { theme.palette.description_text } else { theme.palette.text };
-            ui.text(words).w_fill().text_color(color);
-            response
-        });
-    let let_go = target.released() || response.released();
-    let across = let_go && !response.clicked() && (target.hovered() || response.hovered());
-    if (target.clicked() || across) && !disabled {
-        *checked = !*checked;
-        response.mark_changed();
-        ui.focus(&response);
-        ui.request_repaint();
-    }
-    response
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1311,7 +1285,7 @@ mod tests {
         impl cpui::App for Review {
             fn ui(&mut self, ui: &mut Ui<'_>) {
                 let (_, row) = ui.column().w(300.).children_with_response(|ui| {
-                    wrapped_checkbox(ui, &self.0, &mut self.1, "I have checked the download size and accept the license terms for this model.", false);
+                    segal_cpui::checkbox(ui, &self.0, "I have checked the download size and accept the license terms for this model.", &mut self.1, false, false);
                 });
                 self.2 = row.rect().h;
             }

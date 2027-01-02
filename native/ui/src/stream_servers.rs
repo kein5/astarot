@@ -715,7 +715,7 @@ impl StreamServers {
                                 <text>{tr!(text::websocket_token::CONFIRM_BODY)}</text>
                             });
                             let (no, yes) = (text::websocket_token::CONFIRM_CANCEL.to_string(), text::websocket_token::CONFIRM_OK.to_string());
-                            (cancel, make) = review_buttons(ui, theme.spacing.small, &no, &yes, true, !ready);
+                            (cancel, make) = review_buttons(ui, theme, &no, &yes, true, !ready);
                         }
                     </col>
                 });

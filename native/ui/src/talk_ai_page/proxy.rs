@@ -424,7 +424,7 @@ impl TalkAiPage {
             for (check, label) in
                 review.checks.iter_mut().zip([consent::CHECK_AUTOMATIC, consent::CHECK_HEARD, consent::CHECK_LIMITS])
             {
-                page.tab_stop(&crate::first_run::wrapped_checkbox(ui, theme, check, &label.to_string(), false));
+                page.tab_stop(&segal_cpui::checkbox(ui, theme, &label.to_string(), check, false, false));
             }
             let receipt = review.receipt();
             if button(ui, page, labels::PROXY_SAVE, receipt.is_none())
@@ -439,7 +439,7 @@ impl TalkAiPage {
             }
             return;
         }
-        page.tab_stop(&crate::first_run::wrapped_checkbox(ui, theme, &mut review.mic, &labels::PROXY_ACK.to_string(), false));
+        page.tab_stop(&segal_cpui::checkbox(ui, theme, &labels::PROXY_ACK.to_string(), &mut review.mic, false, false));
         if button(ui, page, consent::AGREE, !review.mic)
             && let Some(consent) = review.consent()
         {

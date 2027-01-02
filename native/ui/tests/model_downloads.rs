@@ -472,9 +472,20 @@ fn a_group_aligns_downloads_under_its_heading_and_excludes_other_targets() {
     stage.target = Offscreen::new(840.0, 600.0, 1.0).unwrap();
     stage.frames(4);
     let heading = model_catalog::group::ASR.to_string();
+    let help = model_catalog::group_help::ASR.to_string();
     let nodes = stage.nodes();
-    assert!(nodes.iter().any(|(_, n)| n.label() == Some(heading.as_str()) && n.description() == Some(model_catalog::group_help::ASR.to_string().as_str())));
+    let info = nodes
+        .iter()
+        .find(|(_, n)| n.label().is_some_and(|label| label.starts_with(&heading)) && n.description() == Some(help.as_str()))
+        .expect("fold group info icon")
+        .1
+        .bounds()
+        .unwrap();
     let title = nodes.iter().find(|(_, n)| n.is_expanded().is_some() && n.label().is_some_and(|label| label.starts_with(&heading))).unwrap().1.bounds().unwrap();
+    assert!(
+        info.x0 > title.x0 && info.x1 < title.x0 + (title.x1 - title.x0) * 0.65 && info.y0 >= title.y0 - 1.0 && info.y1 <= title.y1 + 1.0,
+        "group fold info icon must stay adjacent to the title inside the fold header: info={info:?}, title={title:?}"
+    );
     let button = |name: &str| stage.node(Role::Button, &tr!(model_catalog::REVIEW_NAMED, name = name).to_string()).bounds().unwrap();
     let first = button("Free Voice");
     let second = button("Odd Terms");

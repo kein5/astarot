@@ -1448,7 +1448,7 @@ pub fn show_plugin_consent_body(
                                         });
                                     }
                                     let resp = ui.with_theme(cpui::Theme { font_size: small, ..ui.theme() }, |ui| {
-                                        crate::first_run::wrapped_checkbox(ui, theme, &mut checks[i], label, false)
+                                        segal_cpui::checkbox(ui, theme, label, &mut checks[i], false, false)
                                     });
                                     if let Some(stops) = stops.as_deref_mut() {
                                         stops.add(&resp);
@@ -1463,8 +1463,7 @@ pub fn show_plugin_consent_body(
 
 
     let all_checked = checks.iter().all(|c| *c);
-    let buttons = if ui.window_size().0 < 360.0 { ui.column() } else { ui.row() };
-    buttons.w_fill().justify_end().gap(theme.spacing.small).children(|ui| {
+    segal_cpui::dialog_footer(ui, theme, |ui| {
         let cancel = ui
             .button(ng::stage2::PLUGIN_DENY.to_string())
             .small()
@@ -1476,13 +1475,8 @@ pub fn show_plugin_consent_body(
         if cancel.clicked() {
             decision = Some(false);
         }
-        let confirm = ui
-            .button(ng::stage2::PLUGIN_ALLOW.to_string())
-            .small()
-            .when(all_checked, |b| b.primary())
-            .when(!all_checked, |b| b.outline())
-            .disabled(!all_checked)
-            .response();
+        let allow_label = ng::stage2::PLUGIN_ALLOW.to_string();
+        let confirm = segal_cpui::widgets::named_primary(ui, &allow_label, &allow_label, !all_checked, true);
         if all_checked && let Some(stops) = stops.as_deref_mut() {
             stops.add(&confirm);
         }
@@ -1723,7 +1717,7 @@ fn show_plugin_download_consent_body(
                         });
                         for i in range {
                             ui.key(("ng-download-consent-check", i), |ui| {
-                                let resp = crate::first_run::wrapped_checkbox(ui, theme, &mut checks[i], &items[i], false);
+                                let resp = segal_cpui::checkbox(ui, theme, &items[i], &mut checks[i], false, false);
                                 if let Some(stops) = stops.as_deref_mut() {
                                     stops.add(&resp);
                                 }
@@ -1738,8 +1732,7 @@ fn show_plugin_download_consent_body(
         });
 
     let all_checked = !checks.is_empty() && checks.iter().all(|c| *c);
-    let buttons = if ui.window_size().0 < 360.0 { ui.column() } else { ui.row() };
-    buttons.w_fill().gap(theme.spacing.small).children(|ui| {
+    segal_cpui::dialog_footer(ui, theme, |ui| {
         let cancel = ui
             .button(ng::stage2::PLUGIN_DENY.to_string())
             .small()
@@ -1751,13 +1744,8 @@ fn show_plugin_download_consent_body(
         if cancel.clicked() {
             decision = Some(false);
         }
-        let confirm = ui
-            .button(ng::stage2::PLUGIN_CONSENT_DOWNLOAD_ALLOW.to_string())
-            .small()
-            .when(all_checked, |b| b.primary())
-            .when(!all_checked, |b| b.outline())
-            .disabled(!all_checked)
-            .response();
+        let allow_label = ng::stage2::PLUGIN_CONSENT_DOWNLOAD_ALLOW.to_string();
+        let confirm = segal_cpui::widgets::named_primary(ui, &allow_label, &allow_label, !all_checked, true);
         if all_checked && let Some(stops) = stops.as_deref_mut() {
             stops.add(&confirm);
         }
@@ -1942,7 +1930,7 @@ pub fn show_consent_dialog(
                                 });
                                 for (i, label) in items.iter().enumerate() {
                                     ui.key(("ng-consent-check", i), |ui| {
-                                        stops.add(&crate::first_run::wrapped_checkbox(ui, theme, &mut pending.checks[i], label, false));
+                                        stops.add(&segal_cpui::checkbox(ui, theme, label, &mut pending.checks[i], false, false));
                                     });
                                 }
                             });
@@ -2138,8 +2126,9 @@ impl TemplateDialog {
                     .w_fill()
                     .max_w(560.0 * (theme.ui_scaling_percent as f32 / 100.0).max(1.0))
                     .h_fill().max_h(540.0 * (theme.ui_scaling_percent as f32 / 100.0).max(1.0))
-                    .bg(theme.palette.surface_elevated)
-                    .rounded(theme.radii.control + 4.0)
+                    .bg(theme.palette.dialog)
+                    .rounded(theme.radii.dialog)
+                    .border(1.0, theme.palette.dialog_border)
                     .p(theme.spacing.medium)
                     .gap(theme.spacing.small)
                     .children(segal_cpui::on_raised(theme, |ui| {
@@ -2301,28 +2290,28 @@ impl TemplateDialog {
                             });
                         }
                         let can_create = name_error.is_none() && ui.input().preedit.is_empty();
-                        // Keep a second press away from the setup and workflow switches underneath.
-                        segal_cpui::view!(ui, theme, {
-                            <row class="w-full justify-center gap-sm">
-                                {
-                                    let create = ui
-                                        .button(tr!(ng::stage2::TEMPLATE_CREATE_BUTTON))
-                                        .small()
-                                        .when(can_create, |b| b.primary())
-                                        .when(!can_create, |b| b.ghost())
-                                        .disabled(!can_create)
-                                        .response();
-                                    if can_create {
-                                        stops.add(&create);
-                                    }
-                                    if (create.clicked() || (field.submitted() && can_create)) && can_create {
-                                        action = Some(TemplateDialogAction::Create {
-                                            name: trimmed_name.to_owned(),
-                                            template: self.selected,
-                                        });
-                                    }
-                                }
-                            </row>
+                        // Horizontal right-aligned dialog footer (Cancel -> Create; Decision Set 694 D-3).
+                        segal_cpui::dialog_footer(ui, theme, |ui| {
+                            let cancel = ui
+                                .button(tr!(ng::stage2::CONSENT_CANCEL))
+                                .small()
+                                .outline()
+                                .response();
+                            stops.add(&cancel);
+                            if cancel.clicked() {
+                                action = Some(TemplateDialogAction::Close);
+                            }
+                            let create_label = ng::stage2::TEMPLATE_CREATE_BUTTON.to_string();
+                            let create = segal_cpui::widgets::named_primary(ui, &create_label, &create_label, !can_create, true);
+                            if can_create {
+                                stops.add(&create);
+                            }
+                            if (create.clicked() || (field.submitted() && can_create)) && can_create {
+                                action = Some(TemplateDialogAction::Create {
+                                    name: trimmed_name.to_owned(),
+                                    template: self.selected,
+                                });
+                            }
                         });
                     }));
             });

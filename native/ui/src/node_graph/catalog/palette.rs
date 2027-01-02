@@ -162,7 +162,7 @@ impl AddNodeDialog {
         }
         ui.column().absolute().left(0.).top(0.).fill().bg(super::super::graph_ground(theme).alpha(0.62))
             .items_center().justify_center().children(|ui| {
-                ui.column().w(w).h(h).bg(pal.canvas).rounded(theme.radii.control + 4.).overflow_hidden()
+                ui.column().w(w).h(h).bg(pal.canvas).rounded(theme.radii.dialog).border(1., pal.dialog_border).overflow_hidden()
                     .children(segal_cpui::on_raised(theme, |ui| {
                         ui.row().w_fill().px(12.).py(8.).gap(10.).items_center().children(|ui| {
                             if !narrow {

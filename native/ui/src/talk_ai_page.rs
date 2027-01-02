@@ -1497,7 +1497,7 @@ impl TalkAiPage {
             let saved = config.read(keys::TALK_AI_CODEX_CONSENT);
             let mut allowed = saved;
             let disabled = edit.is_none() || self.writes.is_pending(CODEX_CONSENT);
-            let check = ui.checkbox(&mut allowed, cx::CONSENT.to_string()).disabled(disabled).response();
+            let check = segal_cpui::checkbox(ui, theme, &cx::CONSENT.to_string(), &mut allowed, false, disabled);
             if !disabled { page.tab_stop(&check); }
             if allowed != saved && !disabled && let Some(link) = edit {
                 self.writes.send_command(link, CODEX_CONSENT, CoreCommand::SetTalkAiCodexConsent(Some(StrictBool(allowed))));
@@ -1527,7 +1527,7 @@ impl TalkAiPage {
             let saved_consent = config.read(keys::TALK_AI_CHATGPT_PLAN_CONSENT);
             let mut consent = saved_consent;
             let consent_disabled = edit.is_none() || self.writes.is_pending(CHATGPT_PLAN_CONSENT);
-            ui.checkbox(&mut consent, cp::CONSENT_LABEL.to_string()).disabled(consent_disabled);
+            segal_cpui::checkbox(ui, theme, &cp::CONSENT_LABEL.to_string(), &mut consent, false, consent_disabled);
             if consent != saved_consent && !consent_disabled && let Some(link) = edit {
                 self.writes.send_command(
                     link,
