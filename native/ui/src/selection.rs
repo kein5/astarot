@@ -65,7 +65,11 @@ impl Selection {
             }
             let response = draw(ui, dy != 0.);
             let rect = response.rect();
-            let measured = (rect.h > 0.).then_some((response.id(), rect.y));
+            // A pointer already shows where the user chose to go. Start the selected
+            // row in place next frame, just as when it first appears. Keyboard activation
+            // keeps the slide and the widget's own focus ring.
+            let pointer_click = response.clicked() && response.released();
+            let measured = (rect.h > 0. && !pointer_click).then_some((response.id(), rect.y));
             ui.local_mut("page-row", || measured, |row| *row = measured);
             if dy != 0. {
                 ui.row().absolute().top(0.).left(0.).w(rect.w).h(rect.h).offset(0., dy)
