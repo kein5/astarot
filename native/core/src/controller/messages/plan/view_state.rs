@@ -66,6 +66,9 @@ pub struct GraphViewState {
     /// Independent of the hint for an unconnected input in the inspector.
     #[serde(default)]
     pub empty_workflow_hint_seen: bool,
+    /// Whether the Log page shows the simplified chat bubble layout instead of the detail table.
+    #[serde(default)]
+    pub log_bubble_view: bool,
     /// Saved viewport keyed by decimal plan ID.
     #[serde(default)]
     pub viewports: BTreeMap<String, SavedViewport>,
@@ -88,6 +91,7 @@ impl Default for GraphViewState {
             animate_edges: true,
             wiring_hint_seen: false,
             empty_workflow_hint_seen: false,
+            log_bubble_view: false,
             viewports: BTreeMap::new(),
         }
     }
@@ -157,7 +161,9 @@ mod tests {
         assert!(old.animate_edges);
         assert!(!old.wiring_hint_seen);
         assert!(!old.empty_workflow_hint_seen);
+        assert!(!old.log_bubble_view);
         state.empty_workflow_hint_seen = true;
+        state.log_bubble_view = true;
         state.animate_edges = false;
         state.last_plan_id = 3;
         state.set_viewport(3, SavedViewport { zoom: 1.35, pan: [-120.0, 48.0] });
@@ -168,6 +174,7 @@ mod tests {
         assert!(!loaded.animate_edges);
         assert!(!loaded.wiring_hint_seen);
         assert!(loaded.empty_workflow_hint_seen);
+        assert!(loaded.log_bubble_view);
         assert_eq!(loaded.viewport_for(3), Some(SavedViewport { zoom: 1.35, pan: [-120.0, 48.0] }));
 
         // A view of a large graph comes back as it was. One no camera can show does not.

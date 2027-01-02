@@ -5205,6 +5205,9 @@ node_graph:
         empty_kinds: "Nothing logged yet ({{kinds}})"
         open_details: "Open the full text and details"
         close_details: "Close the full text and details"
+        view_mode: "Log layout"
+        view_detail: "Detail"
+        view_bubble: "Bubble"
         voice: "Voice"
         time_hint: "Time taken"
         # Where the 0 of the chart is, beside its heading. io_flow.origin says the same in full.
