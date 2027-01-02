@@ -1319,7 +1319,7 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
     // told as the control's description, not as part of its name.
     let japanese = [
         "リアルタイム音声",
-        "状態: エラー | 発話: 0件 | 字幕: 非対応 | Chatbox: ",
+        "状態: エラー",
         "音声経路エラー: ",
         "このデスクトップではデスクトップ字幕を表示できません。詳細: ",
         "音声認識の開始／停止",
@@ -1335,7 +1335,7 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
     ];
     let english = [
         "Realtime voice",
-        "State: Error | Utterances: 0 | Captions: Not supported | Chatbox: ",
+        "State: Error",
         "Voice route error: ",
         "Desktop captions cannot be shown on this desktop. Details: ",
         "Start or stop speech recognition",
@@ -1383,6 +1383,15 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
         assert!(start_disabled, "{language}: an unset engine must block start");
         let texts: Vec<&str> = nodes.iter().flat_map(|(_, n)| [n.label(), n.value(), n.description()]).flatten().collect();
         assert!(texts.iter().any(|text| text.contains("Silero VAD")), "{language}: setup banner still names Silero VAD");
+        let indicators = if language == "ja" {
+            [expected[1], "発話: 0件", "字幕: 非対応", "Chatbox: ", "TTS: "]
+        } else {
+            [expected[1], "Utterances: 0", "Captions: Not supported", "Chatbox: ", "TTS: "]
+        };
+        for words in indicators {
+            assert!(nodes.iter().any(|(_, n)| n.role() == cpui::accesskit::Role::Image
+                && n.label().is_some_and(|label| label.starts_with(words))), "{language}: {words} in {texts:?}");
+        }
         for words in expected {
             assert!(texts.iter().any(|text| text.starts_with(words)), "{language}: {words} in {texts:?}");
         }
