@@ -4902,6 +4902,7 @@ node_graph:
         plugin_limits_unmeasured: "External plugin memory and CPU usage are not measured."
         off: "This workflow is off"
         off_hint: "Running it is expected to take the amounts above."
+        off_badge: "Off"
     # Bringing a workflow in from a file, and writing one to a file.
     # The dialog of what the workflow saves to files.
     save_files:
@@ -5421,6 +5422,9 @@ node_graph:
         source_workflow: "Workflow"
         translation_defaults: "Common settings · Editing makes a copy"
         source_common: "Common settings"
+        source_custom_pill: "Custom"
+        source_using_common: "Using common settings"
+        source_has_custom: "Custom overrides"
         first_empty_hint: "Choose Add node to place your first node."
         short_chat: "Chat"
         short_audio: "Audio"
@@ -6054,6 +6058,7 @@ node_graph:
         plugin_revoked_node_refusal: "This plugin was revoked by the official revocation list and cannot run. Remove it in Settings."
         inspector_duplicate_node: "Duplicate node"
         inspector_delete_node: "Delete node"
+        inspector_delete_confirm_hint: "Press again within 5 seconds to delete this node.\nPress Escape to cancel."
         inspector_status_disconnected: "Drag from a matching output port to this node."
         inspector_status_safe_mode: "It would go over the memory limit, so it does not run."
         selection_count: "{{count}} selected"

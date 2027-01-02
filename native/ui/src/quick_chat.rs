@@ -700,9 +700,10 @@ fn status(ui: &mut Ui<'_>, theme: &SegalTheme, said: &Said, scale: f32) {
         ui.row().w_fill().rounded(theme.radii.group).px(theme.spacing.small).py(theme.spacing.xsmall)
             .bg(segal_cpui::tint_over(p.failed_tint, p.canvas)).gap(theme.spacing.xsmall).items_center().children(|ui| {
                 ui.icon(icon).size((STATUS_ICON * scale).round()).text_color(color);
-                let hint = ui.text(tr!(own_text::SEND_FAILED_SHORT)).truncate().text_size(theme.typography.readout)
-                    .text_color(color).aria_role(Role::Status).aria_label(full).response();
-                ui.tooltip(&hint, full);
+                let shown = ui.text(full).w_fill().truncate().text_size(theme.typography.readout)
+                    .font_weight(FontWeight::MEDIUM).text_color(color)
+                    .aria_role(Role::Status).aria_label(full).response();
+                ui.tooltip(&shown, full);
             });
         return;
     }

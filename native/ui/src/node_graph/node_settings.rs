@@ -378,6 +378,8 @@ pub struct NodeSettings {
     pub(super) last_disconnect: Option<super::inspector::DisconnectPress>,
     /// Active drag selection inside the `core.screen_region` picker canvas: `(node_id, anchor_01, current_01)`.
     pub(super) region_drag: Option<(String, [f32; 2], [f32; 2])>,
+    /// Armed 5-second inline delete confirmation for a node in the detail drawer (Decision 692 #1).
+    pub(super) delete_armed: Option<(String, std::time::Instant)>,
     /// What this frame drew: the panel's rows, a field to type in, the field of the draft, and a
     /// field to type in that has the keyboard.
     drew: Drew,
@@ -1737,8 +1739,28 @@ impl NodeSettings {
         let mut actions = Vec::new();
         let mut open = None;
         let translation = meta.kind == "core.translate";
-        let shared_source = !translation && rows.iter().all(|row| self.whose(row) == self.whose(&rows[0]));
-        layout.section(ui, &ng::settings::SECTION.to_string(), |ui| {
+        let any_own = rows.iter().any(|row| row.own);
+        let section_title = ng::settings::SECTION.to_string();
+        let source_label = if any_own {
+            ng::settings::SOURCE_HAS_CUSTOM.to_string()
+        } else {
+            ng::settings::SOURCE_USING_COMMON.to_string()
+        };
+        let source_tip = self.whose(&rows[0]).to_string();
+        layout.section_with_header(
+            ui,
+            &section_title,
+            |ui| {
+                if !translation {
+                    ui.row().items_center().gap(4.0).children(|ui| {
+                        ui.text(&source_label)
+                            .text_size(theme.typography.description)
+                            .text_color(theme.palette.secondary_text);
+                        crate::resources_page::info(ui, theme, &source_label, &source_tip);
+                    });
+                }
+            },
+            |ui| {
             if meta.replaced_by.is_some() {
                 segal_cpui::view!(ui, theme, {
                     <col class="w-full py-xs">
@@ -1751,25 +1773,20 @@ impl NodeSettings {
                     </col>
                 });
             }
+            let custom_pill = ng::settings::SOURCE_CUSTOM_PILL.to_string();
             for (index, row) in rows.iter().enumerate() {
                 if index > 0 {
                     layout.divider(ui);
                 }
-                // The field says that its list is being read: words under it would move the rows below.
-                let below = row.reason.clone().filter(|_| !row.reads()).or_else(|| row.hint.clone());
-                let below = if translation {
-                    if row.own {
-                        Some(ng::settings::SOURCE_CUSTOM.to_string())
-                    } else if row.id == SettingId::LanguagePreset && self.plan != 0 {
-                        Some(ng::settings::SOURCE_WORKFLOW.to_string())
-                    } else {
-                        None
-                    }
-                } else if shared_source {
-                    below
+                // Narrow drawer (Type 7): keep blocking reason inline, move prose hints into `ⓘ`,
+                // and mark only overridden rows with a compact Custom pill.
+                let reason = row.reason.clone().filter(|_| !row.reads());
+                let badge = if row.own {
+                    Some(custom_pill.as_str())
                 } else {
-                    self.with_source(row, below)
+                    None
                 };
+                let hint = row.hint.as_deref();
                 let instructions = (row.id == SettingId::TranslationInstructions)
                     .then(|| format!("{}\n{}", row.hint.as_deref().unwrap_or_default(), self.whose(row)));
                 let mut show = |ui: &mut Ui<'_>| {
@@ -1778,9 +1795,15 @@ impl NodeSettings {
                 // A switch ends where the other switches of the panel do, and clicking anywhere on
                 // an enabled row toggles it.
                 if let SettingInput::Switch(on) = row.input {
-                    let (switch, row_resp) = layout.clickable_control_row(ui, &row.label, below.as_deref(), !row.disabled, |ui| {
-                        self.field(ui, theme, meta, true, row, &row.label, true, &mut actions).0
-                    });
+                    let (switch, row_resp) = layout.clickable_control_row_with_hint(
+                        ui,
+                        &row.label,
+                        badge,
+                        hint,
+                        reason.as_deref(),
+                        !row.disabled,
+                        |ui| self.field(ui, theme, meta, true, row, &row.label, true, &mut actions).0,
+                    );
                     if !row.disabled && row_resp.clicked() && !switch.clicked() {
                         self.give(ui, meta, row.id, SettingValue::Switch(!on), &mut actions);
                         ui.focus(&switch);
@@ -1797,7 +1820,7 @@ impl NodeSettings {
                                                 <text>{&row.label}</text>
                                             });
                                             crate::resources_page::info(ui, theme, &row.label, &instructions);
-                                            if let Some(source) = &below {
+                                            if let Some(source) = badge {
                                                 segal_cpui::view!(ui, theme, {
                                                     <text class="text-description text-primary">{source}</text>
                                                 });
@@ -1814,7 +1837,7 @@ impl NodeSettings {
                     });
                 } else if row.id == SettingId::EngineVoice {
                     // The style ends the name of a voice.
-                    layout.stacked_row(ui, &row.label, below.as_deref(), |ui| {
+                    layout.stacked_row_with_hint(ui, &row.label, badge, hint, reason.as_deref(), |ui| {
                         ui.column().w_fill().children(show);
                     });
                 } else {
@@ -1824,9 +1847,9 @@ impl NodeSettings {
                         ui.column().w(layout.control_col_width * wide).children(&mut show);
                     };
                     if stacked {
-                        layout.stacked_row(ui, &row.label, below.as_deref(), column);
+                        layout.stacked_row_with_hint(ui, &row.label, badge, hint, reason.as_deref(), column);
                     } else {
-                        layout.control_row(ui, &row.label, below.as_deref(), column);
+                        layout.control_row_with_hint(ui, &row.label, badge, hint, reason.as_deref(), column);
                     }
                 }
                 if let Some(problem) = self.problem_of(row) {
@@ -1853,7 +1876,7 @@ impl NodeSettings {
                     open = self.under_voice(ui, theme, layout, stacked, meta, row);
                 }
             }
-            if rows.iter().any(|row| row.own) {
+            if any_own {
                 layout.divider(ui);
                 let mut follow = false;
                 let (hint, back) = if translation {
@@ -1866,9 +1889,9 @@ impl NodeSettings {
                 };
                 let (title, hint) = (ng::settings::OWN_VALUES.to_string(), hint.to_string());
                 if stacked {
-                    layout.stacked_row(ui, &title, Some(&hint), button);
+                    layout.stacked_row_with_hint(ui, &title, None, Some(&hint), None, button);
                 } else {
-                    layout.control_row(ui, &title, Some(&hint), button);
+                    layout.control_row_with_hint(ui, &title, None, Some(&hint), None, button);
                 }
                 if follow && unlocked {
                     self.draft = None;
@@ -1876,18 +1899,6 @@ impl NodeSettings {
                     self.edits.push(NodeEdit { plan: self.plan, node: meta.id.clone(), value: None });
                     ui.request_repaint();
                 }
-            } else if shared_source {
-                layout.divider(ui);
-                segal_cpui::view!(ui, theme, {
-                    <row class="w-full py-xs">
-                        {
-                            ui.text(self.whose(&rows[0]).to_string())
-                                .w_fill()
-                                .text_size(theme.typography.description)
-                                .text_color(theme.palette.secondary_text);
-                        }
-                    </row>
-                });
             }
         });
         if rows.iter().any(|row| matches!(row.id, SettingId::Voice | SettingId::EngineVoice)) {

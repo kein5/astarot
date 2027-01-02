@@ -21,7 +21,7 @@ use super::sidebar::preview_notice;
 use super::{Leaving, NodeGraphAction, NodeGraphContext, NodeGraphViewState, catalog, inspector};
 use crate::feature_switches::Feature;
 use crate::io_flow::format_bytes;
-use crate::resources_page::{BarSegment, Ruler, SegmentStyle, build_memory_graph, feature_index, graph_of_nodes, quiet_line_with_hint, show_memory};
+use crate::resources_page::{BarSegment, Ruler, SegmentStyle, build_memory_graph, feature_index, graph_of_nodes, show_memory};
 use crate::settings_frame::PageId;
 
 /// The lengths of a row at the UI scaling 100%.
@@ -149,7 +149,7 @@ fn card(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, stopped: bool, body: i
     let inset = theme.spacing.medium + theme.spacing.xsmall;
     ui.column().w_fill().p(inset).gap(theme.spacing.small).bg(theme.palette.surface).rounded(theme.radii.group).children(|ui| {
         segal_cpui::view!(ui, theme, {
-            <row class="w-full items-center flex-wrap">
+            <row class="w-full items-center gap-sm">
                 {
                     ui.text(title).w_fill()
                     .aria_role(Role::Heading)
@@ -158,8 +158,20 @@ fn card(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, stopped: bool, body: i
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.palette.secondary_text);
                     if stopped {
-                        ui.column().w_fill().children(|ui| {
-                            quiet_line_with_hint(ui, theme, &words::OFF.to_string(), &words::OFF_HINT.to_string());
+                        let badge = words::OFF_BADGE.to_string();
+                        let tip = format!("{}\n{}", words::OFF, words::OFF_HINT);
+                        ui.row().items_center().gap(theme.spacing.xsmall).children(|ui| {
+                            ui.row()
+                                .px(theme.spacing.small)
+                                .py(2.0)
+                                .rounded(theme.radii.control)
+                                .bg(theme.palette.surface_elevated)
+                                .children(|ui| {
+                                    ui.text(&badge)
+                                        .text_size(theme.typography.description)
+                                        .text_color(theme.palette.secondary_text);
+                                });
+                            crate::resources_page::info(ui, theme, &badge, &tip);
                         });
                     }
                 }
@@ -690,7 +702,7 @@ mod tests {
             let texts: Vec<_> = tree.nodes.iter().flat_map(|(_, node)| [node.label(), node.value()]).flatten().map(str::to_owned).collect();
             assert!(!texts.contains(&words::PLUGIN_LIMITS_HEADING.to_string()));
             assert!(!texts.contains(&words::NO_GPU.to_string()));
-            for words in [words::OFF.to_string(), "92".to_owned(), "MiB / 8.0 GiB".to_owned()] {
+            for words in [words::OFF_BADGE.to_string(), "92".to_owned(), "MiB / 8.0 GiB".to_owned()] {
                 assert!(texts.iter().any(|said| *said == words), "{width} {words}: {texts:?}");
             }
             // The explanations are in the tooltip of the "i" beside the words, and not on the screen.
