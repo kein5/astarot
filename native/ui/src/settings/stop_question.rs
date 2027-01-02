@@ -156,12 +156,21 @@ pub(super) fn running_now(core: &Core, downloads: bool) -> String {
 }
 
 impl SettingsApp {
+    // Sidebar dialogs hide the main bar. Dismiss them before the countdown and
+    // let the normal dialog close path release focus to the confirmation.
+    fn reveal_main_confirmation(&mut self, place: AskedIn) {
+        if place == AskedIn::Main && self.sidebar_dialog.take() == Some(super::SidebarDialog::Settings) {
+            self.graph_workspace = true;
+        }
+    }
+
     /// Arms inline confirmation in `place` for stopping everything. Returns false where there is
     /// nothing to stop: no core, or a stop that is already on its way.
     pub(super) fn ask_stop(&mut self, place: AskedIn) -> bool {
         if self.realtime.is_none() || self.io_flow.stopping_all() {
             return false;
         }
+        self.reveal_main_confirmation(place);
         if place == AskedIn::Main {
             // One confirmation at a time. Unsaved edits stay as they are.
             self.node_graph.keep_editing();
@@ -174,6 +183,7 @@ impl SettingsApp {
     /// Unsaved edits have a question of their own, which leads back to them too: it stands alone
     /// while nothing would be cut short, and follows this one otherwise.
     pub(super) fn ask_to_quit(&mut self, place: AskedIn) -> CommandEffect {
+        self.reveal_main_confirmation(place);
         if self.node_graph.has_unsaved_changes() && !self.work_in_progress() {
             self.may_leave_workflow(NodeGraphAction::Quit);
             return self.apply_command(AppCommand::ShowMainWindow);
