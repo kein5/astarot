@@ -2024,6 +2024,78 @@ fn template_layout(title: f32, flow: f32) -> (f32, f32) {
     (flow_y, (flow_y + (flow * 1.5).ceil() + 5.0).max(52.0))
 }
 
+/// Connector painted before a template preview chip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChipLink {
+    /// First chip in a row (no connector).
+    Start,
+    /// Directed edge (`→`) from the preceding chip.
+    Serial,
+    /// Parallel output branch (`+`) sharing the same upstream node.
+    Parallel,
+}
+
+/// Visual pipeline stages (up to two rows) matching each template's real graph in `free_graph.rs`.
+fn template_chains(tpl: WorkflowTemplate) -> &'static [&'static [(ChipLink, &'static str)]] {
+    use ChipLink::{Parallel, Serial, Start};
+    match tpl {
+        WorkflowTemplate::CaptionOnly => &[&[
+            (Start, "core.mic"),
+            (Serial, "core.asr"),
+            (Serial, "core.translate"),
+            (Serial, "core.caption"),
+        ]],
+        WorkflowTemplate::CaptionAndSpeech => &[
+            &[
+                (Start, "core.mic"),
+                (Serial, "core.asr"),
+                (Serial, "core.translate"),
+                (Serial, "core.caption"),
+                (Parallel, "core.chatbox"),
+            ],
+            &[
+                (Start, "core.translate"),
+                (Serial, "core.tts"),
+                (Serial, "core.output"),
+            ],
+        ],
+        WorkflowTemplate::Listening => &[&[
+            (Start, "core.speaker"),
+            (Serial, "core.asr"),
+            (Serial, "core.translate"),
+            (Serial, "core.caption"),
+        ]],
+        WorkflowTemplate::Streaming => &[
+            &[
+                (Start, "core.mic"),
+                (Serial, "core.asr"),
+                (Serial, "core.translate"),
+                (Serial, "core.caption"),
+                (Parallel, "core.file.srt"),
+            ],
+            &[
+                (Start, "core.chat"),
+                (Serial, "core.tts"),
+                (Serial, "core.speaker_output"),
+            ],
+        ],
+        WorkflowTemplate::TalkAi => &[&[
+            (Start, "core.mic"),
+            (Serial, "core.talk_ai"),
+            (Serial, "core.speaker_output"),
+            (Parallel, "core.caption"),
+        ]],
+        WorkflowTemplate::Empty => &[],
+    }
+}
+
+/// Whether the template includes nodes that require explicit user consent before running.
+fn template_needs_consent(tpl: WorkflowTemplate) -> bool {
+    tpl.build_graph("1").nodes.iter().any(|node| {
+        astarot_core::controller::messages::plan::free_graph::requires_consent_kind(&node.kind)
+    })
+}
+
 impl TemplateDialog {
     pub fn open_dialog(&mut self) {
         self.open = true;
@@ -2102,14 +2174,42 @@ impl TemplateDialog {
                                             const TPL_ROW_KEYS: [Key; 2] = [Key::Enter, Key::Space];
                                             let title_sz = theme.typography.body;
                                             let flow_sz = theme.typography.description;
-                                            let (flow_y, row_height) = template_layout(title_sz, flow_sz);
-                                            let hint = format!("{title}\n{flow}");
+                                            let chains = template_chains(tpl);
+                                            let needs_consent = template_needs_consent(tpl);
+                                            let consent_badge = ng::stage2::TEMPLATE_CONSENT_BADGE.to_string();
+                                            let chip_rows: Vec<Vec<(ChipLink, String, Color)>> = chains
+                                                .iter()
+                                                .map(|chain| {
+                                                    chain
+                                                        .iter()
+                                                        .map(|&(link, kind)| {
+                                                            let label = short_card_name(kind).unwrap_or_else(|| display_kind_name(kind));
+                                                            let color = kind_visual(kind, theme).1;
+                                                            (link, label, color)
+                                                        })
+                                                        .collect()
+                                                })
+                                                .collect();
+                                            let (flow_y, base_height) = template_layout(title_sz, flow_sz);
+                                            let chip_h = (flow_sz + 8.0).round();
+                                            let chip_row_step = chip_h + 4.0;
+                                            let row_height = if chip_rows.is_empty() {
+                                                base_height
+                                            } else {
+                                                (flow_y + chip_rows.len() as f32 * chip_row_step + 6.0).max(base_height)
+                                            };
+                                            let aria_desc = if needs_consent {
+                                                format!("{flow} ({consent_badge})")
+                                            } else {
+                                                flow.clone()
+                                            };
+                                            let hint = format!("{title}\n{aria_desc}");
                                             let resp = ui.key(("ng-tpl-row", tpl_idx), |ui| {
                                                 ui.canvas(Sizing::FILL, row_height)
                                                     .keys(&TPL_ROW_KEYS)
                                                     .aria_role(Role::Button)
                                                     .aria_label(&title)
-                                                    .aria_description(&flow)
+                                                    .aria_description(&aria_desc)
                                                     .rounded(radius)
                                                     .paint(move |p| {
                                                         let (w, h) = p.size();
@@ -2121,14 +2221,58 @@ impl TemplateDialog {
                                                         let bg = if p.response().pressed() { palette.primary_active }
                                                             else if hovered { palette.secondary_hover }
                                                             else if is_sel { palette.selected } else { palette.surface_elevated };
+                                                        let border = if is_sel { palette.primary.alpha(0.75) } else { palette.border.alpha(0.45) };
+                                                        p.rounded(cpui::Rect::new(1., 1., w - 2., h - 2.), radius - 1., border);
                                                         p.rounded(cpui::Rect::new(2., 2., w - 4., h - 4.), radius - 2., bg);
-                                                        if is_sel { p.rounded(cpui::Rect::new(4., 8., 3., h - 16.), 1.5, palette.primary); }
                                                         let tf = Font::ui(title_sz).weight(FontWeight::SEMIBOLD);
                                                         let ff = Font::ui(flow_sz);
-                                                        let t_fit = segal_cpui::node_card::fit_identifier(p, tf, &title, (w - 24.0).max(40.0));
-                                                        let f_fit = fit_text_width(p, ff, &flow, (w - 24.0).max(40.0));
+                                                        let badge_reserve = if needs_consent {
+                                                            let bw = p.measure(ff, &consent_badge).ceil() + 14.0;
+                                                            let bh = (flow_sz + 6.0).round();
+                                                            let bx = (w - 12.0 - bw).max(12.0);
+                                                            let by = 7.0;
+                                                            p.rounded(cpui::Rect::new(bx, by, bw, bh), bh * 0.5, palette.state_warning.alpha(0.18));
+                                                            p.text(ff, (bx + 7.0, by + 2.5), &consent_badge, palette.state_warning);
+                                                            bw + 8.0
+                                                        } else {
+                                                            0.0
+                                                        };
+                                                        let t_fit = segal_cpui::node_card::fit_identifier(p, tf, &title, (w - 24.0 - badge_reserve).max(40.0));
                                                         p.text(tf, (12.0, 8.0), &t_fit, palette.text);
-                                                        p.text(ff, (12.0, flow_y), &f_fit, palette.secondary_text);
+                                                        if chip_rows.is_empty() {
+                                                            let f_fit = fit_text_width(p, ff, &flow, (w - 24.0).max(40.0));
+                                                            p.text(ff, (12.0, flow_y), &f_fit, palette.secondary_text);
+                                                        } else {
+                                                            for (row_i, row) in chip_rows.iter().enumerate() {
+                                                                let mut x = 12.0_f32;
+                                                                let y = flow_y + row_i as f32 * chip_row_step;
+                                                                for (link, label, color) in row {
+                                                                    let conn = match link {
+                                                                        ChipLink::Start => None,
+                                                                        ChipLink::Serial => Some("→"),
+                                                                        ChipLink::Parallel => Some("+"),
+                                                                    };
+                                                                    if let Some(glyph) = conn {
+                                                                        let conn_w = p.measure(ff, glyph).ceil() + 6.0;
+                                                                        if x + conn_w > w - 16.0 {
+                                                                            break;
+                                                                        }
+                                                                        p.text(ff, (x + 2.0, y + 3.0), glyph, palette.secondary_text.alpha(0.75));
+                                                                        x += conn_w;
+                                                                    }
+                                                                    let tw = p.measure(ff, label).ceil();
+                                                                    let cw = (tw + 18.0).min((w - 12.0 - x).max(0.0));
+                                                                    if cw < 24.0 {
+                                                                        break;
+                                                                    }
+                                                                    p.rounded(cpui::Rect::new(x, y, cw, chip_h), 4.0, color.alpha(0.16));
+                                                                    p.rounded(cpui::Rect::new(x + 5.0, y + (chip_h - 6.0) * 0.5, 6.0, 6.0), 3.0, *color);
+                                                                    let fit = fit_text_width(p, ff, label, (cw - 16.0).max(8.0));
+                                                                    p.text(ff, (x + 14.0, y + 3.0), &fit, palette.text);
+                                                                    x += cw + 3.0;
+                                                                }
+                                                            }
+                                                        }
                                                     })
                                             });
                                             stops.add(&resp);
@@ -2223,6 +2367,54 @@ mod tests {
         assert!(second >= 8. + 42.);
         assert!(height >= second + 36.);
         assert_eq!(template_layout(14., 12.), (29., 52.));
+    }
+
+    #[test]
+    fn template_dialog_renders_visual_flow_chips() {
+        use cpui::{App, Context, Offscreen};
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let theme = SegalTheme::default();
+        let mut dialog = TemplateDialog::default();
+        dialog.open_dialog();
+        struct Host(TemplateDialog, SegalTheme, TabStops);
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                self.2.begin();
+                ui.column().fill().bg(self.1.palette.canvas).children(|ui| {
+                    let _ = self.0.show(ui, &self.1, &mut self.2, |_| false);
+                });
+            }
+        }
+        let mut host = Host(dialog, theme, TabStops::new());
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        let mut target = Offscreen::new(660., 680., 1.).unwrap();
+        for _ in 0..4 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        let tree = ctx.accessibility();
+        let badge = ng::stage2::TEMPLATE_CONSENT_BADGE.to_string();
+        assert!(!template_needs_consent(WorkflowTemplate::CaptionOnly));
+        assert!(template_needs_consent(WorkflowTemplate::CaptionAndSpeech));
+        assert!(!template_needs_consent(WorkflowTemplate::Listening));
+        assert!(!template_needs_consent(WorkflowTemplate::Streaming));
+        assert!(template_needs_consent(WorkflowTemplate::TalkAi));
+        assert!(!template_needs_consent(WorkflowTemplate::Empty));
+        let find_desc = |tpl: WorkflowTemplate| -> String {
+            let name = template_name(tpl);
+            tree.nodes
+                .iter()
+                .find(|(_, n)| n.label() == Some(&name))
+                .and_then(|(_, n)| n.description())
+                .unwrap_or_default()
+                .to_string()
+        };
+        assert!(find_desc(WorkflowTemplate::CaptionAndSpeech).contains(&badge));
+        assert!(find_desc(WorkflowTemplate::TalkAi).contains(&badge));
+        assert!(!find_desc(WorkflowTemplate::Streaming).contains(&badge));
+        // Parallel output branches use Parallel, never Serial.
+        assert!(template_chains(WorkflowTemplate::CaptionAndSpeech)[0].contains(&(ChipLink::Parallel, "core.chatbox")));
+        assert!(template_chains(WorkflowTemplate::Streaming)[0].contains(&(ChipLink::Parallel, "core.file.srt")));
+        assert!(template_chains(WorkflowTemplate::TalkAi)[0].contains(&(ChipLink::Parallel, "core.caption")));
     }
 
     #[test]

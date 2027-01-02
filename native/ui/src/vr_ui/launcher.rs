@@ -23,8 +23,9 @@ const ROW_GAP: f32 = 6.;
 const APART: f32 = 12.;
 const PAD: f32 = 8.;
 const ICON: f32 = 22.;
-/// The room over the card for the name of what the laser is on.
-const NAME: f32 = 46.;
+/// The room over the card for the name of what the laser is on (tall enough for a wrapped armed
+/// stop confirmation plate including file-saving notice).
+const NAME: f32 = 96.;
 const CARD: f32 = 2. * (SIDE + PAD) + ROW_GAP;
 /// The launcher, in the px of its page.
 pub(super) const SIZE: (f32, f32) = (7. * SIDE + 5. * GAP + APART + 2. * PAD, NAME + CARD);
@@ -71,6 +72,7 @@ impl App for LauncherPage {
         let shown = Arc::clone(&self.shown);
         let mut said = None;
         let mut pressed = None;
+        let mut armed_pressed = None;
         let mut look = |button: &Response, press: Option<LauncherPress>, name: String, state: String| {
             if button.hovered() {
                 said = Some(Said { name, state });
@@ -79,17 +81,15 @@ impl App for LauncherPage {
                 pressed = press;
             }
         };
-        let fallback_said = self.armed_stop.as_ref().map(|armed| Said {
-            name: flow_text::CONFIRM_STOP_ALL.to_string(),
-            state: armed.detail.clone(),
-        });
         if let Some(armed) = &self.armed_stop {
             ui.request_repaint_after(armed.next_repaint);
         }
         ui.column().fill().children(|ui| {
             ui.column().w_fill().h(NAME).pb(4.).justify_end().items_center().children(|ui| {
-                if let Some(said) = self.said.as_ref().or(fallback_said.as_ref()) {
+                if let Some(said) = &self.said {
                     name_plate(ui, &theme, said);
+                } else if let Some(armed) = &self.armed_stop {
+                    armed_stop_plate(ui, &theme, armed);
                 }
             });
             ui.column().w_fill().h(CARD).p(PAD).gap(ROW_GAP).rounded(PAD + theme.radii.control).bg(p.rail).border(1., p.border).children(|ui| {
@@ -129,7 +129,9 @@ impl App for LauncherPage {
                             painter.icon(IconName::Stop, middle(painter, ICON), red);
                         });
                         let press = armed.confirmable.then_some(LauncherPress::ConfirmStopAll);
-                        look(&button, press, name, armed.detail.clone());
+                        if button.clicked() {
+                            armed_pressed = press;
+                        }
                     } else {
                         let name = flow_text::STOP_ALL.to_string();
                         let red = if shown.offline { red.alpha(FAINT) } else { red };
@@ -156,8 +158,8 @@ impl App for LauncherPage {
             self.said = said;
             ui.request_repaint();
         }
-        if pressed.is_some() {
-            self.pressed = pressed;
+        if let Some(press) = pressed.or(armed_pressed) {
+            self.pressed = Some(press);
         }
     }
 }
@@ -179,6 +181,37 @@ fn name_plate(ui: &mut Ui<'_>, theme: &SegalTheme, said: &Said) {
             ui.text(&said.state).text_size(12.).text_color(p.secondary_text).line_clamp(2);
         }
     });
+}
+
+/// Full-width stacked confirmation plate for the armed Stop all button so the confirm hint,
+/// stop targets, and any file-saving notice wrap cleanly across the launcher width without
+/// horizontal truncation.
+fn armed_stop_plate(ui: &mut Ui<'_>, theme: &SegalTheme, armed: &ArmedStopView) {
+    let p = theme.palette;
+    let title = flow_text::CONFIRM_STOP_ALL.to_string();
+    ui.column()
+        .w_fill()
+        .max_w(SIZE.0)
+        .px(10.)
+        .py(5.)
+        .gap(2.)
+        .rounded(theme.radii.control)
+        .bg(p.surface_elevated)
+        .border(1., p.border)
+        .children(|ui| {
+            ui.row().w_fill().gap(6.).items_center().children(|ui| {
+                ui.text(&title).text_size(13.).font_weight(FontWeight::SEMIBOLD).text_color(p.text);
+                if !armed.hint.is_empty() {
+                    ui.text(&armed.hint).text_size(12.).text_color(p.text);
+                }
+            });
+            if !armed.targets.is_empty() {
+                ui.text(&armed.targets).w_fill().text_size(12.).text_color(p.secondary_text).line_clamp(2);
+            }
+            if let Some(notice) = &armed.file_notice {
+                ui.text(notice).w_fill().text_size(12.).text_color(p.state_warning);
+            }
+        });
 }
 
 /// What there is to say of a page beside its name.

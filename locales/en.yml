@@ -3126,10 +3126,9 @@ virtual_mic:
 # The first-run setup (#557). It opens once at start-up and from the first screen at any time.
 first_run_setup:
     title: "First-run setup"
-    # The first step (#1572): the UI language, where the app is used and what for. They are the
-    # same choices as "Used for" in the settings menu.
+    # The first step (#1572): the UI language, where the app is used and what for.
     uses:
-        lead: "Change these choices later under Used for in settings."
+        lead: "Change these choices later by reopening First-run setup."
         environment: "Where do you use ASTAROT?"
         purposes: "What will you use it for? Pick as many as you like."
         translate: "Translate speech for captions and chat"
@@ -4878,9 +4877,10 @@ language_names:
 vr_pages:
   state_on: "On"
   state_off: "Off"
-  chat_first: "Confirm this on the desktop first. Once you turn on \"{{setting}}\" under Settings → \"{{page}}\", you can also switch it here."
-  chat_node_first: "Confirm this on the desktop first. In the node graph, turn on \"{{name}}\", save, and start the workflow again."
-  chat_not_used: "This workflow sends nothing to VRChat. To send, change it in the node graph on the desktop."
+  chat_first: "Confirm this on the desktop first.\nOnce you turn on \"{{setting}}\" under Settings → \"{{page}}\", you can also switch it here."
+  chat_node_first: "Confirm this on the desktop first.\nIn the node graph, turn on \"{{name}}\", save, and start the workflow again."
+  chat_not_used: "This workflow sends nothing to VRChat.\nTo send, change it in the node graph on the desktop."
+  stop_again_hint: "Press again to stop"
   captions_shown: "Shown"
   captions_hidden: "Hidden for now"
   captions_off: "Captions are off"
@@ -4901,6 +4901,7 @@ vr_pages:
     reset: "Reset position"
     volume: "Speech volume"
     preset: "Translation language preset"
+    preset_fixed_badge: "Workflow fixed"
     preset_fixed: "Change the language preset of \"{{name}}\" in the node graph on the desktop."
 node_graph:
     # The Resources screen of the sidebar (native/ui/src/node_graph/resources.rs).
@@ -6102,6 +6103,7 @@ node_graph:
         template_name_too_long: "Keep the workflow name within 64 characters."
         template_name_invalid: "Control characters cannot be used in a workflow name."
         template_create_button: "Create"
+        template_consent_badge: "Consent"
         template_caption_only_name: "Captions only"
         template_caption_only_flow: "Microphone → Speech recognition → Translation → Caption overlay"
         template_caption_tts_name: "Captions & speech"

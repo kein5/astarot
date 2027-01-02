@@ -28,8 +28,8 @@ const ROW_STEP: f64 = 56.;
 const CLOSE: (f64, f64) = (450., 28.);
 const PANEL_WIDTH: f64 = 480.;
 /// The middle of a button of the launcher, in the px of its page: the workflows, and the captions.
-const WORKFLOWS: (f64, f64) = (29., 75.);
-const CAPTIONS: (f64, f64) = (313., 123.);
+const WORKFLOWS: (f64, f64) = (29., 125.);
+const CAPTIONS: (f64, f64) = (313., 173.);
 const LAUNCHER_WIDTH: f64 = 342.;
 
 struct Headset {
