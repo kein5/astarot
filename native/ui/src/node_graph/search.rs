@@ -251,8 +251,8 @@ pub(crate) fn distinct_titles<'a>(project: &Project, ids: impl Iterator<Item = &
 
 /// A button that opens `node`. Words too long for the line are cut in the middle, where the name
 /// is; the hint and assistive technology have them whole.
-pub(crate) fn open_node_button(ui: &mut Ui<'_>, node: &GraphNode) -> cpui::Response {
-    outline_button_in_room(ui, &tr!(astarot_i18n::keys::node_graph::settings::OPEN_NODE, name = node_title(node)).to_string())
+pub(crate) fn open_node_button(ui: &mut Ui<'_>, theme: &SegalTheme, node: &GraphNode) -> cpui::Response {
+    outline_button_in_room(ui, theme, &tr!(astarot_i18n::keys::node_graph::settings::OPEN_NODE, name = node_title(node)).to_string())
 }
 
 /// [`open_node_button`] as the link under what is wrong with `node`.
@@ -270,13 +270,16 @@ pub(crate) fn named_node_link(ui: &mut Ui<'_>, theme: &SegalTheme, name: &str) -
 
 /// An outlined button that says `whole`. Where that is wider than the room, the button shows its
 /// beginning and its end, and its tooltip and its name say all of it.
-pub(crate) fn outline_button_in_room(ui: &mut Ui<'_>, whole: &str) -> cpui::Response {
-    let theme = ui.theme();
+pub(crate) fn outline_button_in_room(ui: &mut Ui<'_>, theme: &SegalTheme, whole: &str) -> cpui::Response {
+    let base = ui.theme();
     // CPUI's button: a padding and a line on each side.
-    let room = ui.available_width() - 2.0 * (1.75 * theme.spacing + 1.0);
-    let shown = segal_cpui::middle_ellipsis(whole, room, |words| ui.font_system().measure(Font::ui(theme.font_size), words).ceil());
-    let button = ui.button(&shown).outline().aria_label(whole);
-    if shown == whole { button.response() } else { button.tooltip(whole).response() }
+    let room = ui.available_width() - 2.0 * (1.75 * base.spacing + 1.0);
+    let shown = segal_cpui::middle_ellipsis(whole, room, |words| ui.font_system().measure(Font::ui(base.font_size), words).ceil());
+    let response = ui.button(&shown).outline().aria_label(whole).response();
+    if shown != whole {
+        segal_cpui::tooltip(ui, theme, &response, whole);
+    }
+    response
 }
 
 /// The common settings with what the node holds for itself over them, for the words on its card.
@@ -671,7 +674,7 @@ impl SearchPanel {
                     })
                 });
                 if !inline && !stacked {
-                    ui.tooltip(&field, tr!(ng::SEARCH_PLACEHOLDER));
+                    segal_cpui::tooltip(ui, theme, &field, tr!(ng::SEARCH_PLACEHOLDER));
                 }
                 let previous = self.highlight;
                 let moved = self.input_id.replace(field.id()).is_some_and(|old| old != field.id());
@@ -864,7 +867,7 @@ impl SearchPanel {
                                             });
                                         r
                                     });
-                                    ui.tooltip(&resp, &aria);
+                                    segal_cpui::tooltip(ui, theme, &resp, &aria);
                                     if resp.focused() {
                                         focused_row = Some(resp);
                                     }

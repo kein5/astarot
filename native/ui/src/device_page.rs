@@ -992,7 +992,8 @@ impl DevicePage {
                                                 }
                                                 focused |= manual.focused();
                                             } else if let Some((_, name)) = current.filter(|_| list_ready) {
-                                                ui.text(name).truncate().tooltip(name);
+                                                let shown = ui.text(name).truncate().response();
+                                                segal_cpui::tooltip(ui, theme, &shown, name);
                                             } else {
                                                 segal_cpui::view!(ui, theme, {
                                                     <text>{&none_found}</text>

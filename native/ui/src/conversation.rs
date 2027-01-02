@@ -112,15 +112,17 @@ impl Editor {
                     .unwrap_or_default();
                 let speaker = tr!(t::SPEAKER, label = label).to_string();
                 let button = |ui: &mut Ui<'_>, icon: IconName, words: String, off: bool| {
-                    let b = ui
-                        .button("")
-                        .icon(icon)
-                        .icon_only()
-                        .ghost()
-                        .disabled(off)
-                        .aria_label(&words)
-                        .tooltip(&words)
-                        .response();
+                    let (style, side) = crate::icon_square(ui, false);
+                    let b = ui.with_theme(style, |ui| {
+                        ui.button("")
+                            .w(side)
+                            .icon(icon)
+                            .ghost()
+                            .disabled(off)
+                            .aria_label(&words)
+                            .response()
+                    });
+                    segal_cpui::tooltip(ui, theme, &b, &words);
                     !off && b.clicked()
                 };
                 if let Some((id, who, draft)) = &mut self.draft

@@ -2265,7 +2265,7 @@ impl TemplateDialog {
                                                     })
                                             });
                                             stops.add(&resp);
-                                            ui.tooltip(&resp, &hint);
+                                            segal_cpui::tooltip(ui, theme, &resp, &hint);
                                             let activated = resp.clicked()
                                                 || (resp.focused()
                                                     && ui.input().preedit.is_empty()

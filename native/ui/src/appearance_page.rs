@@ -447,7 +447,7 @@ impl AppearancePage {
                         }
                         let name = std::path::Path::new(&image.path).file_name().and_then(|n| n.to_str()).unwrap_or(&image.path);
                         let file = ui.text(name).w_fill().truncate().response();
-                        ui.tooltip(&file, &image.path);
+                        segal_cpui::tooltip(ui, theme, &file, &image.path);
                         let danger = segal_cpui::danger_theme(&ui.theme(), theme);
                         let remove = ui.with_theme(danger, |ui| ui.button(labels::REMOVE_IMAGE.to_string()).small().ghost().disabled(locked).clicked());
                         if remove {

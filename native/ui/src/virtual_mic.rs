@@ -519,7 +519,8 @@ impl VirtualMic {
                                     let words = if running { text::test::RUNNING } else { text::test::START };
                                     let play = ui.button(words.to_string()).icon(cpui::IconName::Play).small()
                                         .when(on_cable, |b| b.primary()).when(!on_cable, |b| b.outline())
-                                        .tooltip(tr!(text::test::WHAT, playback = playback, recording = recording).to_string()).disabled(running).response();
+                                        .disabled(running).response();
+                                    segal_cpui::tooltip(ui, theme, &play, tr!(text::test::WHAT, playback = playback, recording = recording).to_string());
                                     if !adjust { focus_when_shown(ui, &play); }
                                     start = play.clicked();
                                     let meter = tr!(text::test::METER, recording = recording).to_string();

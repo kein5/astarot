@@ -108,9 +108,14 @@ impl ListTools {
                         let mut colors = tool_buttons(ui, theme, column);
                         // The field is the ground of the button while it is open.
                         colors.secondary = colors.secondary.alpha(0.);
-                        let button = ui.with_theme(colors, |ui| {
-                            ui.toggle(&mut open, "").icon(IconName::Search).icon_only().disabled(blocked).aria_label(&name).tooltip(&name).response()
+                        colors.spacing = 0.;
+                        let toggle_side = colors.control_height;
+                        let button = ui.column().w(toggle_side).children(|ui| {
+                            ui.with_theme(colors, |ui| {
+                                ui.toggle(&mut open, "").self_stretch().icon(IconName::Search).disabled(blocked).aria_label(&name).response()
+                            })
                         });
+                        segal_cpui::tooltip(ui, theme, &button, &name);
                         (field, button)
                     });
                     if let Some(field) = field {

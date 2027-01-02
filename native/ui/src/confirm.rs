@@ -95,7 +95,7 @@ pub(crate) fn armed_button(
             button.response()
         });
         if let Some(desc) = description {
-            ui.tooltip_with(&response, desc).side(cpui::Side::Top);
+            segal_cpui::tooltip(ui, theme, &response, desc).side(cpui::Side::Top);
         }
         ui.canvas(Sizing::FILL, Sizing::FILL)
             .pointer_events_none()

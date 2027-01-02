@@ -512,16 +512,19 @@ fn show_line(ui: &mut Ui<'_>, theme: &SegalTheme, line: &Line, inline: bool, blo
             }
             if let Some(does) = &line.close {
                 let label = tr!(ng::INSPECTOR_CLOSE).to_string();
-                if ui.button("").icon(IconName::Close).icon_only().small().ghost().disabled(blocked).aria_label(&label).tooltip(&label).clicked()
-                    && !blocked
-                {
+                let (style, side) = crate::icon_square(ui, true);
+                let close_btn = ui.with_theme(style, |ui| {
+                    ui.button("").w(side).icon(IconName::Close).small().ghost().disabled(blocked).aria_label(&label).response()
+                });
+                segal_cpui::tooltip(ui, theme, &close_btn, &label);
+                if close_btn.clicked() && !blocked {
                     act = Some(does.clone());
                 }
             }
         });
     });
     if inline {
-        ui.tooltip_with(&said, full.to_owned()).side(Side::Top);
+        segal_cpui::tooltip(ui, theme, &said, full.to_owned()).side(Side::Top);
     }
     act
 }
@@ -618,7 +621,11 @@ impl NodeGraphViewState {
                             self.sidebar.focus_filter = true;
                         }
                         let label = ng::CLOSE_NOTIFICATIONS.to_string();
-                        let dismiss = ui.button("").small().ghost().icon(IconName::Close).icon_only().aria_label(&label).tooltip(&label).response();
+                        let (style, side) = crate::icon_square(ui, true);
+                        let dismiss = ui.with_theme(style, |ui| {
+                            ui.button("").w(side).small().ghost().icon(IconName::Close).aria_label(&label).response()
+                        });
+                        segal_cpui::tooltip(ui, t, &dismiss, &label);
                         if !searchable && (bell.clicked() || std::mem::take(&mut self.sidebar.focus_filter)) {
                             ui.focus(&dismiss);
                         }

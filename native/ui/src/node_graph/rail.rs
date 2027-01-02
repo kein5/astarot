@@ -92,7 +92,7 @@ impl Column {
             } else {
                 Side::Right
             };
-            ui.tooltip_with(&response, words.hint).side(side).align(Align::Center);
+            segal_cpui::tooltip(ui, theme, &response, words.hint).side(side).align(Align::Center);
         }
         response
     }
@@ -157,7 +157,7 @@ impl Column {
             })
         });
         if cut && enabled {
-            ui.tooltip_with(&response, name).side(Side::Right).align(Align::Center);
+            segal_cpui::tooltip(ui, theme, &response, name).side(Side::Right).align(Align::Center);
         }
         response
     }

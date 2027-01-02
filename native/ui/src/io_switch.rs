@@ -316,7 +316,7 @@ pub(crate) fn paint_io_button(
         response
     });
     // Over the icons: under them are the reasons and the other workflows (or the edge of the window).
-    ui.tooltip_with(&response, [light.name.as_str(), light.words.as_str()].join("\n")).side(Side::Top);
+    segal_cpui::tooltip(ui, theme, &response, [light.name.as_str(), light.words.as_str()].join("\n")).side(Side::Top);
     let activated = !disabled && if opens { response.clicked() } else { response.changed() };
     (response, activated)
 }
@@ -347,7 +347,7 @@ pub(crate) fn indicator(ui: &mut Ui<'_>, theme: &SegalTheme, io: Option<Io>, sta
             p.icon(cpui::IconName::List, cpui::Rect::new(inset, inset, icon, icon), ink);
         }
     });
-    ui.tooltip(&shown, &label);
+    segal_cpui::tooltip(ui, theme, &shown, &label);
     shown
 }
 

@@ -591,7 +591,7 @@ impl Band {
                                                 .children_with_response(|ui| {
                                                     ui.text(ram).mono().text_size(theme.typography.description).text_color(p.secondary_text);
                                                 }).1;
-                                            ui.tooltip(&badge, full);
+                                            segal_cpui::tooltip(ui, theme, &badge, full);
                                         }
                                     </row>
                                 });
@@ -773,8 +773,12 @@ pub(super) fn show_inspector(
                         });
                     }
                     let label = ng::INSPECTOR_CLOSE.to_string();
-                    let close = ui.button("").icon(IconName::Close).icon_only().small().ghost()
-                        .aria_label(&label).tooltip(&label).response();
+                    let (style, side) = crate::icon_square(ui, true);
+                    let close = ui.with_theme(style, |ui| {
+                        ui.button("").w(side).icon(IconName::Close).small().ghost()
+                            .aria_label(&label).response()
+                    });
+                    segal_cpui::tooltip(ui, theme, &close, &label);
                     if std::mem::take(focus_first) {
                         ui.focus(&close);
                     }
@@ -865,9 +869,9 @@ pub(super) fn show_inspector(
                                                 .small()
                                                 .outline()
                                                 .disabled(!unlocked)
-                                                .tooltip(&hint)
                                                 .aria_description(&hint)
                                                 .response();
+                                            segal_cpui::tooltip(ui, theme, &copy, &hint);
                                             if copy.clicked() && unlocked {
                                                 action = Some(InspectorAction::DuplicateToEdit);
                                             }
@@ -880,9 +884,9 @@ pub(super) fn show_inspector(
                                         .small()
                                         .outline()
                                         .disabled(!unlocked)
-                                        .tooltip(&hint)
                                         .aria_description(&hint)
                                         .response();
+                                    segal_cpui::tooltip(ui, theme, &copy, &hint);
                                     if copy.clicked() && unlocked {
                                         action = Some(InspectorAction::DuplicateToEdit);
                                     }
@@ -1366,11 +1370,12 @@ fn connected_inputs_section(
                         segal_cpui::view!(ui, theme, {
                             <col class="w-full gap-[2.0]">
                                 {
-                                    ui.text(upstream_title)
+                                    let upstream_resp = ui.text(upstream_title)
                                         .w_fill()
                                         .text_size(theme.typography.body)
                                         .line_clamp(2)
-                                        .tooltip(upstream_title);
+                                        .response();
+                                    segal_cpui::tooltip(ui, theme, &upstream_resp, upstream_title);
                                     if let Some(port_name) = &port_suffix {
                                         ui.text(port_name)
                                             .w_fill()
@@ -1584,7 +1589,7 @@ fn route_section(ui: &mut Ui<'_>, rows: &InspectorRowLayout<'_>, project: &Proje
                     .px(theme.spacing.small).py(2.0).children_with_response(|ui| {
                         ui.text(summary).aria_label(full).text_size(theme.typography.description).text_color(theme.palette.success);
                     }).1;
-                ui.tooltip(&badge, full);
+                segal_cpui::tooltip(ui, theme, &badge, full);
             });
         }
         let Some(route_id) = meta.route_id else {
@@ -1712,15 +1717,23 @@ fn commands(
         <row class="w-full gap-sm items-center">
             {
                 let duplicate = ng::stage2::INSPECTOR_DUPLICATE_NODE.to_string();
-                let copy = ui.button("").icon(IconName::Copy).icon_only().small().outline().disabled(!unlocked)
-                    .aria_label(&duplicate).tooltip(&duplicate).response();
+                let (icon_style, icon_side) = crate::icon_square(ui, true);
+                let copy = ui.with_theme(icon_style, |ui| {
+                    ui.button("").w(icon_side).icon(IconName::Copy).small().outline().disabled(!unlocked)
+                        .aria_label(&duplicate).response()
+                });
+                segal_cpui::tooltip(ui, theme, &copy, &duplicate);
                 if copy.clicked() && unlocked {
                     *delete_armed = None;
                     *action = Some(InspectorAction::DuplicateNode(meta.id.clone()));
                 }
                 let connect = ng::stage2::KEYBOARD_WIRE_BUTTON.to_string();
-                if ui.button("").icon(IconName::Link).icon_only().small().outline().disabled(!unlocked)
-                    .aria_label(&connect).tooltip(&connect).clicked() && unlocked {
+                let wire = ui.with_theme(icon_style, |ui| {
+                    ui.button("").w(icon_side).icon(IconName::Link).small().outline().disabled(!unlocked)
+                        .aria_label(&connect).response()
+                });
+                segal_cpui::tooltip(ui, theme, &wire, &connect);
+                if wire.clicked() && unlocked {
                     *delete_armed = None;
                     *action = Some(InspectorAction::Connect(meta.id.clone()));
                 }
@@ -1734,17 +1747,20 @@ fn commands(
                         *action = Some(InspectorAction::DeleteNode(meta.id.clone()));
                     }
                 } else {
-                    let delete = ui.with_theme(danger_theme(&ui.theme(), theme), |ui| {
+                    let mut danger = danger_theme(&ui.theme(), theme);
+                    let side = danger.control_height_sm;
+                    danger.spacing = 0.0;
+                    let delete = ui.with_theme(danger, |ui| {
                         ui.button("")
+                            .w(side)
                             .icon(IconName::Trash)
-                            .icon_only()
                             .small()
                             .outline()
                             .disabled(!unlocked)
                             .aria_label(&delete_label)
-                            .tooltip(&delete_label)
                             .response()
                     });
+                    segal_cpui::tooltip(ui, theme, &delete, &delete_label);
                     if delete.clicked() && unlocked {
                         *delete_armed = Some((meta.id.clone(), now));
                         ui.request_repaint();

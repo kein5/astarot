@@ -113,11 +113,16 @@ impl NodeGraphViewState {
                         .aria_role(cpui::accesskit::Role::Heading);
                 });
                 let add = self.plus(ui, cx, column, blocked);
-                let arrow = ui.with_theme(tool_buttons(ui, t, column), |ui| {
+                let mut tool_style = tool_buttons(ui, t, column);
+                let tool_side = tool_style.control_height;
+                tool_style.spacing = 0.0;
+                let arrow = ui.with_theme(tool_style, |ui| {
                     // The key keeps the keyboard on the button when its name changes.
                     ui.key("fold-workflows", |ui| {
                         let icon = if folded { IconName::ChevronDown } else { IconName::ChevronUp };
-                        ui.button("").icon(icon).icon_only().ghost().disabled(blocked).aria_label(&name).tooltip(&hint).response()
+                        let btn = ui.button("").w(tool_side).icon(icon).ghost().disabled(blocked).aria_label(&name).response();
+                        segal_cpui::tooltip(ui, t, &btn, &hint);
+                        btn
                     })
                 });
                 (add, arrow)
@@ -133,7 +138,7 @@ impl NodeGraphViewState {
             self.sidebar.enter_at(arrow);
         }
         if !blocked && !add.hovered() && !arrow.hovered() {
-            ui.tooltip(&row, &hint);
+            segal_cpui::tooltip(ui, t, &row, &hint);
         }
         // A press on the "+" that waits is none on the row.
         if (arrow.clicked() || row.clicked()) && !add.clicked() && !add.hovered() && !blocked {

@@ -270,17 +270,23 @@ pub(crate) fn mute_button(ui: &mut Ui<'_>, theme: &SegalTheme, voice: &VoiceStat
         IconName::VolumeHigh
     };
     let mut colors = icon_buttons(ui.theme(), theme, bar_icon_side(theme));
+    colors.spacing = 0.0;
     if muted || uncertain {
         colors.secondary = segal_cpui::tint_over(theme.palette.warning_tint, theme.palette.surface);
         colors.foreground = theme.palette.state_warning;
         colors.muted_foreground = colors.foreground;
     }
     let mut pressed = muted;
-    ui.with_theme(colors, |ui| {
-        ui.toggle(&mut pressed, "").icon(icon).icon_only()
-            .aria_label(&name).aria_description(&description).tooltip(&tip)
-            .disabled(!enabled).response()
-    })
+    let side = colors.control_height;
+    let response = ui.column().w(side).children(|ui| {
+        ui.with_theme(colors, |ui| {
+            ui.toggle(&mut pressed, "").self_stretch().icon(icon)
+                .aria_label(&name).aria_description(&description)
+                .disabled(!enabled).response()
+        })
+    });
+    segal_cpui::tooltip(ui, theme, &response, &tip);
+    response
 }
 
 /// Paints `words` with `icon` before or after them, [`icon_side`] large, in the middle of a small
@@ -613,20 +619,22 @@ impl NodeGraphViewState {
                         (stop, available, action)
                     } else {
                         // A red square alone, with the ground of the other buttons under the pointer.
-                        let danger = cpui::Theme { muted: icons.muted, ..danger_theme(&icons, t) };
+                        let mut danger = cpui::Theme { muted: icons.muted, ..danger_theme(&icons, t) };
+                        let stop_side = danger.control_height;
+                        danger.spacing = 0.0;
                         let scope = ng::STOP_SCOPE.to_string();
                         let tip = format!("{}\n{scope}", flow_text::STOP_ALL);
                         let stop = ui.with_theme(danger, |ui| {
                             ui.button("")
+                                .w(stop_side)
                                 .ghost()
                                 .icon(IconName::Stop)
-                                .icon_only()
                                 .aria_label(tr!(flow_text::STOP_ALL))
                                 .aria_description(&scope)
-                                .tooltip(&tip)
                                 .disabled(pending || self.sidebar.offline)
                                 .response()
                         });
+                        segal_cpui::tooltip(ui, t, &stop, &tip);
                         if std::mem::take(&mut self.sidebar.refocus_stop) && !pending && !self.sidebar.offline {
                             ui.focus(&stop);
                         }
@@ -762,21 +770,24 @@ impl NodeGraphViewState {
         } else {
             // Opacity on the container would remove the button from keyboard traversal.
             let mut colors = tool_buttons(ui, cx.theme, column);
+            let plus_side = colors.control_height;
+            colors.spacing = 0.0;
             if hidden {
                 colors.foreground = colors.foreground.alpha(0.);
                 colors.muted_foreground = colors.muted_foreground.alpha(0.);
             }
-            ui.with_theme(colors, |ui| {
+            let response = ui.with_theme(colors, |ui| {
                 ui.button("")
+                    .w(plus_side)
                     .icon(IconName::Plus)
-                    .icon_only()
                     .ghost()
                     .aria_label(&name)
                     .aria_description(&hint)
-                    .tooltip(&hint)
                     .disabled(cx.projects.busy || blocked)
                     .response()
-            })
+            });
+            segal_cpui::tooltip(ui, cx.theme, &response, &hint);
+            response
         });
         self.sidebar.note(&add);
         if self.sidebar.return_plus && !blocked {
@@ -1861,8 +1872,12 @@ impl NodeGraphViewState {
                 let arrow = ui.with_theme(base, |ui| ui.row().gap(TOOLS_GAP).children(|ui| {
                     if open {
                         let name = words::CLOSE_SETUP.to_string();
-                        let close = ui.button("").ghost().icon(IconName::Close).icon_only().disabled(blocked);
-                        let close = close.aria_label(&name).tooltip(&name).response();
+                        let (style, side) = crate::icon_square(ui, false);
+                        let close = ui.with_theme(style, |ui| {
+                            ui.button("").w(side).ghost().icon(IconName::Close).disabled(blocked)
+                                .aria_label(&name).response()
+                        });
+                        segal_cpui::tooltip(ui, theme, &close, &name);
                         (closed, keys) = (close.clicked(), close.focused());
                     }
                     let side = column.tool_side(ui);
@@ -1888,7 +1903,7 @@ impl NodeGraphViewState {
         self.sidebar.area.keys |= keys || arrow.focused();
         // Over the row: beside it stand the tools of the graph.
         if !blocked {
-            ui.tooltip_with(if arrow.focused() { &arrow } else { &row }, &hint).side(cpui::Side::Top);
+            segal_cpui::tooltip(ui, theme, if arrow.focused() { &arrow } else { &row }, &hint).side(cpui::Side::Top);
         }
         if closed && !blocked {
             open = false;
@@ -1972,8 +1987,11 @@ fn card_links<T>(ui: &mut Ui<'_>, theme: &SegalTheme, (left, room): (f32, f32), 
                 ((*width).into(), style.control_height_sm),
                 |p| icon_and_words(p, theme, IconName::ChevronRight, false, shown, blocked),
                 |ui| {
-                    let button = ui.button("").small().ghost().w_fill().disabled(blocked).aria_label(label).aria_description(why);
-                    if blocked { button.response() } else { button.tooltip(format!("{label}\n{why}")).response() }
+                    let response = ui.button("").small().ghost().w_fill().disabled(blocked).aria_label(label).aria_description(why).response();
+                    if !blocked {
+                        segal_cpui::tooltip(ui, theme, &response, format!("{label}\n{why}"));
+                    }
+                    response
                 },
             ));
             keys |= link.focused();

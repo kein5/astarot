@@ -87,3 +87,13 @@ pub use settings_frame::{FrameContext, PageId, PageUi, SettingsFrame};
 pub use setup_progress::{SetupAction, SetupInputs, SetupMonitor, SetupProgress, SetupStep, SetupStepId, StepStatus};
 pub use voice_controls::{StopPhase, VoiceControls, VoiceState};
 pub use vr_ui::VrUi;
+
+/// Returns a CPUI theme with zero horizontal padding/gap and the square side length for an
+/// icon-only button or toggle paired with `segal_cpui::tooltip` (matching `segal_cpui`'s own
+/// dialog close button without invoking CPUI's built-in `.icon_only()` tooltip assertion).
+pub(crate) fn icon_square(ui: &cpui::Ui<'_>, small: bool) -> (cpui::Theme, f32) {
+    let mut style = ui.theme();
+    let side = if small { style.control_height_sm } else { style.control_height };
+    style.spacing = 0.0;
+    (style, side)
+}

@@ -832,15 +832,16 @@ impl HotkeysPage {
                         let side = s.control_height_sm;
                         s.spacing = 0.0;
                         ui.with_theme(s, |ui| {
-                            ui.button("")
+                            let response = ui.button("")
                                 .w(side)
                                 .icon(IconName::Keyboard)
                                 .small()
                                 .ghost()
                                 .disabled(disabled)
                                 .aria_label(&said)
-                                .tooltip(&said)
-                                .response()
+                                .response();
+                            segal_cpui::tooltip(ui, theme, &response, &said);
+                            response
                         })
                     } else {
                         let face = if recording {
@@ -851,7 +852,9 @@ impl HotkeysPage {
                         let factor = theme.ui_scaling_percent as f32 / 100.0;
                         let size = (Sizing::from(face.width(ui, theme, factor)), ui.theme().control_height_sm);
                         drawn_button(ui, theme, size, |painter| face.paint(painter, theme, factor, disabled), |ui| {
-                            ui.button(&words).small().ghost().w_fill().disabled(disabled).aria_label(&said).tooltip(&said).response()
+                            let response = ui.button(&words).small().ghost().w_fill().disabled(disabled).aria_label(&said).response();
+                            segal_cpui::tooltip(ui, theme, &response, &said);
+                            response
                         })
                     };
                     land(ui, page, id, &field, disabled);
@@ -869,9 +872,9 @@ impl HotkeysPage {
                                 .ghost()
                                 .disabled(disabled)
                                 .aria_label(&clear_words)
-                                .tooltip(&clear_words)
                                 .response()
                         });
+                        segal_cpui::tooltip(ui, theme, &clear, &clear_words);
                         if !disabled {
                             page.tab_stop(&clear);
                         }
@@ -1176,7 +1179,7 @@ impl HotkeysPage {
                         }
                         let verb = if keys.is_some() { text::CHANGE_KEY } else { text::ASSIGN_KEY };
                         let field = ui.button(verb.to_string()).small().outline().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response();
-                        if let Some(hint) = &description { ui.tooltip(&field, hint); }
+                        if let Some(hint) = &description { segal_cpui::tooltip(ui, theme, &field, hint); }
                         land(ui, page, id, &field, disabled);
                         focused |= field.focused();
                         pressed.set(Some(field));
@@ -1184,17 +1187,19 @@ impl HotkeysPage {
                         // there is nothing to clear and nothing to press: the words end the row.
                         if saved.get(action).is_some_and(|keys| !keys.is_null()) {
                             let clear_words = tr!(quick_chat::CLEAR_SHORTCUT, action = &label).to_string();
-                            let clear = ui
-                                .button("")
-                                .icon(IconName::Close)
-                                .icon_only()
-                                .small()
-                                .ghost()
-                                .disabled(cannot_clear)
-                                .aria_label(&clear_words)
-                                .row_description(description.as_deref())
-                                .tooltip(&clear_words)
-                                .response();
+                            let (style, side) = crate::icon_square(ui, true);
+                            let clear = ui.with_theme(style, |ui| {
+                                ui.button("")
+                                    .w(side)
+                                    .icon(IconName::Close)
+                                    .small()
+                                    .ghost()
+                                    .disabled(cannot_clear)
+                                    .aria_label(&clear_words)
+                                    .row_description(description.as_deref())
+                                    .response()
+                            });
+                            segal_cpui::tooltip(ui, theme, &clear, &clear_words);
                             if !cannot_clear {
                                 page.tab_stop(&clear);
                             }

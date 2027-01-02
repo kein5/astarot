@@ -54,7 +54,7 @@ pub(super) fn menu_row<V: PartialEq>(ui: &mut Ui<'_>, theme: &SegalTheme, curren
         let response = ui.with_theme(ground, |ui| {
             let item = ui.sidebar_item(current, value, "").aria_label(row.full);
             match (row.action, row.value) {
-                (Some(action), _) => item.aria_role(Role::Button).tooltip(action).response(),
+                (Some(_), _) => item.aria_role(Role::Button).response(),
                 (None, Some(value)) => item.aria_description(value).response(),
                 (None, None) => item.response(),
             }
@@ -62,9 +62,11 @@ pub(super) fn menu_row<V: PartialEq>(ui: &mut Ui<'_>, theme: &SegalTheme, curren
         ui.canvas(Sizing::FILL, height).pointer_events_none().paint(|painter| cut = face(painter, theme, &row, factor, open, quiet));
         response
     });
-    if row.action.is_none() && (cut || row.full != row.name) {
+    if let Some(action) = row.action {
+        segal_cpui::tooltip(ui, theme, &response, action).side(Side::Right).align(Align::Center);
+    } else if cut || row.full != row.name {
         let words = row.value.map_or_else(|| row.full.to_owned(), |value| format!("{}\n{value}", row.full));
-        ui.tooltip_with(&response, &words).side(Side::Right).align(Align::Center);
+        segal_cpui::tooltip(ui, theme, &response, &words).side(Side::Right).align(Align::Center);
     }
     response
 }

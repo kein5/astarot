@@ -193,7 +193,7 @@ impl ListWidth {
             ui.set_cursor(cpui::CursorIcon::ResizeHorizontal);
         }
         if self.grip.is_none() {
-            ui.tooltip_with(&edge, &hint).side(Side::Right).align(Align::Center);
+            segal_cpui::tooltip(ui, theme, &edge, &hint).side(Side::Right).align(Align::Center);
         }
         let at = |width: f32| (width.clamp(fit.least, fit.most) / scale).round();
         match (edge.pressed(), ui.input().pointer, self.grip) {

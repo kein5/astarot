@@ -92,7 +92,11 @@ impl LanguageSettings {
                                     // They are added and removed in order.
                                     if at > 0 && at + 1 == used.len() {
                                         let words = text::REMOVE_TARGET_LANGUAGE.to_string();
-                                        let remove = ui.button("").icon(IconName::Close).icon_only().ghost().small().disabled(locked).aria_label(&words).tooltip(&words).response();
+                                        let (style, side) = crate::icon_square(ui, true);
+                                        let remove = ui.with_theme(style, |ui| {
+                                            ui.button("").w(side).icon(IconName::Close).ghost().small().disabled(locked).aria_label(&words).response()
+                                        });
+                                        segal_cpui::tooltip(ui, theme, &remove, &words);
                                         if !locked {
                                             page.tab_stop(&remove);
                                         }

@@ -666,7 +666,7 @@ pub(crate) fn info(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, hint: &str)
         let color = if at.focused() || at.hovered() { theme.palette.text } else { theme.palette.description_text };
         painter.icon(IconName::Info, Rect::new(0.0, 0.0, side, side), color);
     });
-    ui.tooltip(&shown, hint);
+    segal_cpui::tooltip(ui, theme, &shown, hint).side(cpui::Side::Bottom).align(cpui::Align::Start);
     shown
 }
 
@@ -751,7 +751,7 @@ fn show_standing(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot) 
             })
             .1;
         if let Some(note) = &note {
-            ui.tooltip(&badge, note);
+            segal_cpui::tooltip(ui, theme, &badge, note);
         }
         // The keyboard does not reach the words, so the mark has their meaning too.
         let hint = note.into_iter().chain([text::LIVE_HINT.to_string()]).collect::<Vec<_>>().join("\n");
@@ -969,7 +969,7 @@ pub(crate) fn show_memory(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesS
                         .text_color(if over { theme.palette.state_failed } else { theme.palette.secondary_text })
                         .response();
                     let hint = forecast_hint();
-                    ui.tooltip(&line, &hint);
+                    segal_cpui::tooltip(ui, theme, &line, &hint);
                     info(ui, theme, &words, &hint);
                     if data.estimate_has_unmeasured {
                         badge(ui, theme, &text::UNMEASURED_BADGE.to_string(), &text::UNMEASURED_HINT.to_string());
@@ -1004,7 +1004,7 @@ fn badge(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, hint: &str) {
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.palette.state_warning);
         });
-    ui.tooltip(&shown, hint);
+    segal_cpui::tooltip(ui, theme, &shown, hint);
 }
 
 /// Why a bar is missing, or why no limit holds the memory.
@@ -1068,7 +1068,7 @@ fn show_forecast_line(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>
                         .text_color(if over { theme.palette.state_failed } else { theme.palette.secondary_text })
                         .response();
                     let hint = forecast_hint();
-                    ui.tooltip(&line, &hint);
+                    segal_cpui::tooltip(ui, theme, &line, &hint);
                     page.tab_stop(&info(ui, theme, &words, &hint));
                     if data.estimate_has_unmeasured {
                         badge(ui, theme, &text::UNMEASURED_BADGE.to_string(), &text::UNMEASURED_HINT.to_string());
@@ -1664,7 +1664,7 @@ fn measured_bar(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot, d
                     .or_else(|| free.map(|free| segment_words(&text::FREE_MEMORY.to_string(), free, data.size)));
             }
         });
-    ui.tooltip(&bar, hover_tip.as_ref().unwrap_or(&said));
+    segal_cpui::tooltip(ui, theme, &bar, hover_tip.as_ref().unwrap_or(&said));
     bar
 }
 
@@ -1695,7 +1695,7 @@ fn estimated_bar(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryGraphData, ru
         }
         hover_tip = under_pointer(painter, pointer, 0.0, h).and_then(|x| hit_test_segment(x, w, ruler, &parts, data.size));
     });
-    ui.tooltip(&bar, hover_tip.as_deref().unwrap_or(words));
+    segal_cpui::tooltip(ui, theme, &bar, hover_tip.as_deref().unwrap_or(words));
 }
 
 /// Where the pointer is along a bar at `top` of its canvas, while it is over it.
@@ -1852,7 +1852,7 @@ fn legend_item(ui: &mut Ui<'_>, theme: &SegalTheme, swatch: Swatch, label: &str,
         ui.text(format_bytes(Some(bytes))).mono().text_size(small).text_color(p.text);
     });
     if let Some(tip) = hint {
-        ui.tooltip(&item, tip);
+        segal_cpui::tooltip(ui, theme, &item, tip);
     }
 }
 
@@ -2002,7 +2002,7 @@ fn feature_row(
                 let toggle = ui.key(("feature-preview", feature.id()), |ui| {
                     ui.with_theme(plain, |ui| ui.toggle(&mut pressed, words.to_string()).small().aria_label(&said).response())
                 });
-                ui.tooltip(&toggle, text::PREVIEW_HINT.to_string());
+                segal_cpui::tooltip(ui, theme, &toggle, text::PREVIEW_HINT.to_string());
                 page.tab_stop(&toggle);
                 if toggle.clicked() {
                     *preview = pressed.then_some(feature);

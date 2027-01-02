@@ -200,7 +200,7 @@ impl NodeGraphViewState {
                 }
             });
         });
-        ui.tooltip_with(&said, format!("{name}\n{words}")).side(Side::Bottom);
+        segal_cpui::tooltip(ui, theme, &said, format!("{name}\n{words}")).side(Side::Bottom);
     }
 
     /// What the row of the workflow offers with a right click, and the way back to what is saved.

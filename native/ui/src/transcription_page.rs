@@ -812,14 +812,13 @@ impl TranscriptionPage {
                             ui.button("")
                                 .w(side)
                                 .icon(IconName::Refresh)
-                                .icon_only()
                                 .small()
                                 .outline()
                                 .disabled(off)
                                 .aria_label(&check_label)
-                                .tooltip(&check_label)
                                 .response()
                         });
+                        segal_cpui::tooltip(ui, theme, &button, &check_label);
                         land(ui, page, rows::ASR_CHECK, &button, off);
                         check_clicked = button.clicked() && !off;
                         button.focused()

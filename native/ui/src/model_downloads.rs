@@ -2300,12 +2300,18 @@ impl ModelDownloads {
                         let label = tr!(model_catalog::REVIEW_NAMED, name = &model.name).to_string();
                         let open = ui.key("card-review", |ui| {
                             let review = if job.is_some_and(|job| job.phase == "failed") { text::RETRY_REVIEW } else { text::REVIEW };
-                            let button = if compare {
-                                ui.button("").icon(cpui::IconName::Download).icon_only().tooltip(&label)
+                            let response = if compare {
+                                let (style, side) = crate::icon_square(ui, true);
+                                ui.with_theme(style, |ui| {
+                                    ui.button("").w(side).icon(cpui::IconName::Download).small().outline().disabled(busy).aria_label(&label).response()
+                                })
                             } else {
-                                ui.button(review.to_string())
+                                ui.button(review.to_string()).small().outline().disabled(busy).aria_label(&label).response()
                             };
-                            button.small().outline().disabled(busy).aria_label(&label).response()
+                            if compare {
+                                segal_cpui::tooltip(ui, theme, &response, &label);
+                            }
+                            response
                         });
                         if !busy {
                             stops(&open);

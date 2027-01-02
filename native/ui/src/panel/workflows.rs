@@ -159,7 +159,7 @@ impl ControlPanel {
                     });
                     // It goes by itself once the stop has ended.
                     if notice != words::STOPPING {
-                        let close = icon_button(ui, IconName::Close, &words::DISMISS_NOTICE.to_string(), None);
+                        let close = icon_button(ui, theme, IconName::Close, &words::DISMISS_NOTICE.to_string(), None);
                         self.stops.add(&close);
                         if close.clicked() {
                             actions.push(PanelAction::DismissNotice);
@@ -186,7 +186,7 @@ impl ControlPanel {
         let (switch, toggled_by_row) = switch_row(ui, theme, face, &mut on, Said { name: &row.name, detail: Some(&row.run.detail) }, disabled, |ui| {
             // i18n-exempt: the name is the user's own
             let said = format!("{} · {}", words::OPEN_IN_GRAPH, row.name);
-            let button = icon_button(ui, IconName::Diagram, &words::OPEN_IN_GRAPH.to_string(), Some(&said));
+            let button = icon_button(ui, theme, IconName::Diagram, &words::OPEN_IN_GRAPH.to_string(), Some(&said));
             let clicked = button.clicked();
             open = Some(button);
             clicked

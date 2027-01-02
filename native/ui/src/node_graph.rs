@@ -1369,7 +1369,7 @@ impl NodeGraphViewState {
                                                 ui.request_repaint();
                                             }
                                         }
-                                        self.canvas.show_hint(ui);
+                                        self.canvas.show_hint(ui, theme);
                                         if project_snapshot.graph.nodes.is_empty() && !self.canvas.input_blocked && self.toast.is_none() && floats && !focus_drawer {
                                             let free = self.free_canvas(right_drawer, active_overlay);
                                             const EMPTY_CARD_RADIUS: f32 = 14.;
@@ -1648,7 +1648,7 @@ impl NodeGraphViewState {
                             }
                             segal_cpui::components::state_chip(ui, t, &shown, tone);
                         });
-                        ui.tooltip(&badge, &names);
+                        segal_cpui::tooltip(ui, t, &badge, &names);
                     }
                 }
                 // The room for the words is known from the frame before.
@@ -1661,9 +1661,13 @@ impl NodeGraphViewState {
                     let cut = shown.len() < all.len() || room > 0. && ui.font_system().measure(Font::ui(size), shown) > room;
                     let text = ui.text(shown).text_size(size).truncate()
                         .text_color(if failed { t.palette.state_warning } else { t.palette.secondary_text });
-                    let text = if cut && !blocked { text.tooltip(&all) } else { text };
-                    if failed || changed {
-                        text.aria_role(cpui::accesskit::Role::Status).aria_label(&all);
+                    let text_resp = if failed || changed {
+                        text.aria_role(cpui::accesskit::Role::Status).aria_label(&all).response()
+                    } else {
+                        text.response()
+                    };
+                    if cut && !blocked {
+                        segal_cpui::tooltip(ui, t, &text_resp, &all);
                     }
                 });
                 if changed {
@@ -1693,7 +1697,7 @@ impl NodeGraphViewState {
                         island_command(ui, theme, IconName::Plus, &ng::stage2::ADD_NODE.to_string(), labelled, (!blocked && !can_add).then_some(locked.as_str()))
                     });
                     if project.id == 0 && can_add && !blocked {
-                        ui.tooltip_with(&add, ng::workflow_preset::MAKES_COPY.to_string()).side(Side::Bottom);
+                        segal_cpui::tooltip(ui, theme, &add, ng::workflow_preset::MAKES_COPY.to_string()).side(Side::Bottom);
                     }
                     if add.clicked() && can_add && !blocked {
                         self.add_dialog.open(AddDialogMode::Palette);

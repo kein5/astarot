@@ -1624,7 +1624,7 @@ impl NodeSettings {
             let (response, leave) = field.expect("the field is drawn");
             // A field that takes no change does not see the pointer; the space under it does.
             if response.hovered() || (ground.hovered() && row.disabled) {
-                ui.tooltip(if row.disabled { &ground } else { &response }, self.words(row));
+                segal_cpui::tooltip(ui, theme, if row.disabled { &ground } else { &response }, self.words(row));
             }
             seen.hovered |= response.hovered() || ground.hovered();
             seen.focused |= response.focused();
@@ -2054,7 +2054,7 @@ impl NodeSettings {
         });
         let response = response.expect("the field is drawn");
         if panel && row.id == SettingId::LanguagePreset {
-            ui.tooltip(&response, self.words(row));
+            segal_cpui::tooltip(ui, theme, &response, self.words(row));
         }
         if let Some(value) = changed.filter(|_| !row.disabled) {
             self.give(ui, meta, row.id, value, actions);
