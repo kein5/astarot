@@ -1111,7 +1111,7 @@ impl TranslationPage {
                                                 }
                                             </row>
                                         });
-                                        let usage_btn = ui.button(tr!(text::chatgpt_plan::USAGE_LINK)).small().outline().response();
+                                        let usage_btn = ui.button(tr!(text::chatgpt_plan::USAGE_LINK)).icon_end(cpui::IconName::ExternalLink).small().outline().response();
                                         do_open_usage = usage_btn.clicked();
                                         focused |= usage_btn.focused();
                                         said_under(ui, theme, None, self.writes.refusal(rows::CHATGPT_PLAN_ACCOUNT));
@@ -1331,11 +1331,11 @@ impl TranslationPage {
                             <row class="gap-sm">
                                 {
                                     if let Some(url) = weight.license_url
-                                        && ui.button(tr!(text::ctranslate2_weight_type::LICENSE_LINK)).small().outline().clicked()
+                                        && ui.button(tr!(text::ctranslate2_weight_type::LICENSE_LINK)).icon_end(cpui::IconName::ExternalLink).small().outline().clicked()
                                     {
                                         open = Some(url);
                                     }
-                                    if ui.button(tr!(text::ctranslate2_weight_type::MODEL_CARD_LINK)).small().outline().clicked() {
+                                    if ui.button(tr!(text::ctranslate2_weight_type::MODEL_CARD_LINK)).icon_end(cpui::IconName::ExternalLink).small().outline().clicked() {
                                         open = Some(weight.model_card_url);
                                     }
                                 }

@@ -257,17 +257,23 @@ impl Core {
         self.preset_languages_changed();
     }
 
+    // Before setup there may be no usable fallback either. Remember a compatible choice
+    // without advertising it as ready to a running workflow or a language shortcut.
+    fn keep_engine(&self, engine: &str, ready: &[String], own: &TabSlots, targets: &TabSlots) -> bool {
+        if same_language(own, targets) { return engine == LOCAL_ENGINE; }
+        if !ready.is_empty() { return ready.iter().any(|id| id == engine); }
+        let supported = self.translation_languages(engine);
+        own.enabled().chain(targets.enabled()).all(|(_, slot)| supported.contains(&slot.language))
+    }
+
     fn settle_translation_engine(&self) {
         let _guard = self.language_lock.lock().unwrap();
         let config = self.config();
         let tab = config.read(keys::SELECTED_TAB_NO);
         let mut engine = config.read(keys::SELECTED_TRANSLATION_ENGINES).engine(&tab).to_owned();
         let mut selectable = self.selectable_translation_engines();
-        if !selectable.contains(&engine) {
-            engine = LOCAL_ENGINE.to_string();
-        }
         let (your, target) = (config.read(keys::SELECTED_YOUR_LANGUAGES), config.read(keys::SELECTED_TARGET_LANGUAGES));
-        if same_language(your.tab(&tab), target.tab(&tab)) {
+        if !self.keep_engine(&engine, &selectable, your.tab(&tab), target.tab(&tab)) {
             engine = LOCAL_ENGINE.to_string();
         }
         if engine == LOCAL_ENGINE {
@@ -285,7 +291,7 @@ impl Core {
                     continue;
                 }
                 let (own, targets, _) = project.shared_preset(preset);
-                if !self.selectable_translation_engines_for(own, targets, &status).iter().any(|e| e == preset_engine) {
+                if !self.keep_engine(preset_engine, &self.selectable_translation_engines_for(own, targets, &status), own, targets) {
                     self.put_local_in_place(preset);
                 }
             }
@@ -641,6 +647,23 @@ mod tests {
         };
         let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
         Core::new(config, Arc::new(Log::disabled()), Arc::new(Silent), Services::default())
+    }
+
+    #[test]
+    fn an_empty_install_keeps_a_compatible_choice_without_marking_it_ready() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let config = core.config();
+        for engine in crate::languages::translation_engines() {
+            core.set_engine_status(&engine, false);
+        }
+        let tab = config.read(keys::SELECTED_TAB_NO);
+        let change = json!({(tab.clone()): "DeepL_API"});
+        let reply = super::set_engines(&core, crate::protocol::input::FromRequest::from_request(&change));
+        assert_eq!(reply.status, 200);
+        core.update_translation_engine_and_list();
+        assert_eq!(config.read(keys::SELECTED_TRANSLATION_ENGINES).engine(&tab), "DeepL_API");
+        assert!(core.selectable_translation_engines().is_empty());
     }
 
     #[test]

@@ -4189,7 +4189,11 @@ cpui:
         # The group that starts and stops speech recognition and switches its outputs.
         voice_route:
             title: "실시간 목소리"
-            summary: "상태: {{state}} | 발화: {{utterances}} | 자막: {{captions}} | 채팅창: {{chatbox}} | TTS: {{tts}}"
+            indicator_state: "상태: {{state}}"
+            indicator_utterances: "발화: {{utterances}}"
+            indicator_captions: "자막: {{captions}}"
+            indicator_chatbox: "채팅창: {{chatbox}}"
+            indicator_tts: "TTS: {{tts}}"
             # The {{captions}} of summary. When the overlay is off it says main_page.state_text_disabled.
             caption_unsupported: "지원되지 않음"
             caption_open: "보여주기"
@@ -4219,6 +4223,7 @@ cpui:
             # The languages of the default workflow, which new ones start with. A saved workflow has its own.
             languages_title: "기본 작업 흐름의 언어"
             languages_description: "새로운 작업 흐름은 이러한 언어로도 시작됩니다."
+            translator_setup: "아직 번역할 수 없습니다. 엔진을 선택하고 아래에서 모델, API 키 또는 서버를 설정하세요."
             translator_unavailable: "이러한 언어 또는 설정과 함께 녹색 번역기는 사용할 수 없습니다. API 키와 서버는 이 페이지에서 더 아래에 있습니다."
             instructions_description: "LLM 번역할 때 추가된 지침"
             instructions_placeholder: "예: 깔끔하고 자연스럽게 말하는 일본어로 번역"

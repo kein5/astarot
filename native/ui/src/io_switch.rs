@@ -285,13 +285,7 @@ pub(crate) fn paint_io_button(
 ) -> (Response, bool) {
     let p = theme.palette;
     let (_, hue) = kind_visual(light.io.kind(), theme);
-    let (ink, mark) = match light.state {
-        IoState::On => (hue, light.live.then_some(ItemMark::Running)),
-        IoState::Off => (p.secondary_text, None),
-        IoState::Blocked => (p.secondary_text.alpha(FAINT), None),
-        IoState::Moving => (hue, Some(ItemMark::Starting)),
-        IoState::Failed => (p.secondary_text, Some(ItemMark::Failed)),
-    };
+    let (ink, mark) = indicator_style(theme, light.io, light.state, light.live);
     let base = ui.theme();
     let disabled = disabled || light.disabled;
     // What is changing right now is not pressable either, and its mark says so.
@@ -325,6 +319,36 @@ pub(crate) fn paint_io_button(
     ui.tooltip_with(&response, [light.name.as_str(), light.words.as_str()].join("\n")).side(Side::Top);
     let activated = !disabled && if opens { response.clicked() } else { response.changed() };
     (response, activated)
+}
+
+fn indicator_style(theme: &SegalTheme, io: Io, state: IoState, live: bool) -> (Color, Option<ItemMark>) {
+    let p = theme.palette;
+    let (_, hue) = kind_visual(io.kind(), theme);
+    match state {
+        IoState::On => (hue, live.then_some(ItemMark::Running)),
+        IoState::Off => (p.secondary_text, None),
+        IoState::Blocked => (p.secondary_text.alpha(FAINT), None),
+        IoState::Moving => (hue, Some(ItemMark::Starting)),
+        IoState::Failed => (p.secondary_text, Some(ItemMark::Failed)),
+    }
+}
+
+/// Read-only counterpart of a bottom-bar switch. Focus exposes the same text as hover.
+pub(crate) fn indicator(ui: &mut Ui<'_>, theme: &SegalTheme, io: Option<Io>, state: IoState, label: String) -> Response {
+    let side = ui.theme().control_height;
+    let icon = side * 0.55;
+    let (ink, mark) = io.map_or((theme.palette.secondary_text, None), |io| indicator_style(theme, io, state, true));
+    let mark = mark.map(|mark| (mark, mark_turn(ui, theme, mark)));
+    let shown = ui.canvas(side, side).focusable().aria_role(cpui::accesskit::Role::Image).aria_label(&label).paint(|p| {
+        if let Some(io) = io {
+            paint_io_icon(p, theme, io.kind(), (side / 2., side / 2.), icon, ink, mark, theme.palette.surface);
+        } else {
+            let inset = (side - icon) / 2.;
+            p.icon(cpui::IconName::List, cpui::Rect::new(inset, inset, icon, icon), ink);
+        }
+    });
+    ui.tooltip(&shown, &label);
+    shown
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 //! The heading over the list of workflows: a row that folds the list and opens it again, the "+"
-//! that is always visible, and the menu of the list. In the rail the icon of all
+//! shown on hover or focus, and the menu of the list. In the rail the icon of all
 //! workflows stands in its place, with the same "+" and the same menu.
 use super::list_tools::tool_buttons;
 use super::rail::Column;
@@ -12,6 +12,7 @@ use std::cmp::Ordering;
 
 #[derive(Debug, Default)]
 pub(super) struct ListHeading {
+    pub(super) show_add: bool,
     menu: Option<PointMenu>,
     /// The order before the last sort and the one it made.
     sorted: Option<(Vec<u64>, Vec<u64>)>,
@@ -122,6 +123,11 @@ impl NodeGraphViewState {
                 (add, arrow)
             })
         });
+        let show = row.hovered() || add.hovered() || arrow.hovered() || add.focused() || arrow.focused();
+        if self.sidebar.heading.show_add != show {
+            self.sidebar.heading.show_add = show;
+            ui.request_repaint();
+        }
         self.sidebar.note(&arrow);
         if self.sidebar.page_shows_workflows() {
             self.sidebar.enter_at(arrow);
@@ -288,7 +294,7 @@ mod tests {
     }
 
     #[test]
-    fn the_plus_stays_visible_with_or_without_pointer_or_keyboard_focus() {
+    fn the_heading_reveals_add_on_hover_or_focus_without_moving_its_buttons() {
         let _language = astarot_i18n::testing::use_language("ja");
         for collapsed in [false, true] {
             let mut shown = open_sidebar(collapsed);
@@ -299,7 +305,7 @@ mod tests {
                 let ground = shown.pixel(plus.x + 6., plus.y + 6.);
                 (plus.x as u32 + 6..(plus.x + plus.w) as u32 - 6).any(|x| shown.pixel(x as f32, plus.y + plus.h / 2.) != ground)
             };
-            assert!(drawn(&shown), "{collapsed}: at rest");
+            assert_eq!(drawn(&shown), collapsed, "at rest");
             // On another part of it, and on itself.
             for (x, y) in [(at.x + 2., at.y + at.h / 2.), (plus.x + 2., plus.y + plus.h / 2.)] {
                 shown.1.input.pointer = Some((x, y));
@@ -308,7 +314,7 @@ mod tests {
                 assert_eq!((shown.place(ng::stage2::NEW_WORKFLOW), shown.place(home)), (plus, at), "{collapsed}");
                 shown.1.input.pointer = None;
                 shown.frames(3);
-                assert!(drawn(&shown), "{collapsed}: after {x}, {y}");
+                assert_eq!(drawn(&shown), collapsed, "after {x}, {y}");
             }
             // A press leaves the keyboard on it, without changing the "+".
             for _ in 0..2 {
@@ -320,7 +326,7 @@ mod tests {
             for _ in 0..40 {
                 press(&mut shown, Key::Tab);
                 let name = focused(&shown).unwrap_or_default();
-                assert!(drawn(&shown), "{collapsed}: with the keyboard on {name}");
+                if own.contains(&name) { assert!(drawn(&shown), "{collapsed}: with the keyboard on {name}"); }
                 passed.push(name);
             }
             assert!(own.iter().all(|name| passed.contains(name)), "{collapsed}: {passed:?}");

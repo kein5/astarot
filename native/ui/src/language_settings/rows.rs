@@ -146,13 +146,18 @@ impl LanguageSettings {
                             ui.dropdown_menu(&field).children(|ui| {
                                 for choice in &view.engines {
                                     let current = choice.id == view.engine;
-                                    let item = ui.menu_item(&choice.name).checked(current).disabled(!choice.available).response();
-                                    if item.clicked() && choice.available && !current {
+                                    let enabled = view.can_choose(choice);
+                                    let item = ui.menu_item(&choice.name).checked(current).disabled(!enabled).response();
+                                    if item.clicked() && enabled && !current {
                                         chosen = Some(choice.id.clone());
                                     }
                                 }
                             });
-                            if view.some_engines_unavailable() {
+                            if !view.engines.iter().any(|e| e.available) {
+                                segal_cpui::view!(ui, theme, {
+                                    <text class="w-full text-description text-muted">{own_text::TRANSLATOR_SETUP}</text>
+                                });
+                            } else if view.some_engines_unavailable() {
                                 segal_cpui::view!(ui, theme, {
                                     <text class="w-full text-description text-muted">{own_text::TRANSLATOR_UNAVAILABLE}</text>
                                 });

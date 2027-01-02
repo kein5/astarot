@@ -12,8 +12,8 @@ pub(super) const WIDTH: f32 = 54.;
 pub(super) const INSET: f32 = 1.;
 /// The room between two buttons of the column.
 pub(super) const GAP: f32 = 4.;
-/// The two full screens and three dialogs in the column.
-pub(super) const PAGES: f32 = 5.;
+/// The log and three dialogs in the column.
+pub(super) const PAGES: f32 = 4.;
 /// The size of a screen's name beside its icon and of the list's heading, that of a workflow's name.
 pub(super) const NAME_SIZE: f32 = 14.;
 /// The room between the icon and the name, which then starts where those of the workflows do.
@@ -672,10 +672,12 @@ pub(super) mod tests {
         assert_eq!([words::WORKFLOWS, ng::stage2::NEW_WORKFLOW, words::RESOURCES].map(|key| shown.place(key)), before);
         shown.click(words::WORKFLOWS);
         assert_eq!(rows(&shown), 0);
-        assert!(open(&shown, ng::BACK_TO_GRAPH) && !open(&shown, words::RESOURCES));
+        assert!(shown.button(ng::BACK_TO_GRAPH).is_none());
+        assert!(shown.0.view.sidebar.page_shows_workflows() && !open(&shown, words::RESOURCES));
         shown.click(words::RESOURCES);
         assert!(shown.0.done.iter().any(|a| matches!(a, NodeGraphAction::OpenResourceDialog)));
-        assert!(open(&shown, ng::BACK_TO_GRAPH) && !open(&shown, words::RESOURCES));
+        assert!(shown.button(ng::BACK_TO_GRAPH).is_none());
+        assert!(shown.0.view.sidebar.page_shows_workflows() && !open(&shown, words::RESOURCES));
         shown.click(words::LOG);
         assert!(open(&shown, words::LOG) && !open(&shown, words::WORKFLOWS));
         // From another screen it opens the list, as before.

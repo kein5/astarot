@@ -400,23 +400,27 @@ impl GpuReport {
                     if !rows.is_empty() {
                         ui.text(tr!(text::TABLE_CAPTION)).text_size(small).text_color(quiet);
                         let separator = text::SEPARATOR.to_string();
-                        for row in &rows {
-                            let device = if row.device == "cpu" { text::CPU.to_string() } else { row.name.clone().unwrap_or_else(|| row.device.clone()) };
-                            let speech = [text::COLUMN_TTS.to_string(), run_words(row.tts.as_ref(), false)].join(": ");
-                            let recognition = [text::COLUMN_ASR.to_string(), run_words(row.asr.as_ref(), true)].join(": ");
-                            ui.text(format!("{device} — {speech}{separator}{recognition}")).text_size(small);
-                        }
+                        snippet(ui, theme, |ui| {
+                            for row in &rows {
+                                let device = if row.device == "cpu" { text::CPU.to_string() } else { row.name.clone().unwrap_or_else(|| row.device.clone()) };
+                                let speech = [text::COLUMN_TTS.to_string(), run_words(row.tts.as_ref(), false)].join(": ");
+                                let recognition = [text::COLUMN_ASR.to_string(), run_words(row.asr.as_ref(), true)].join(": ");
+                                ui.text(format!("{device} — {speech}{separator}{recognition}")).mono().text_size(small).selectable();
+                            }
+                        });
                     }
                     ui.text(tr!(text::REPORT_LABEL)).text_size(small).text_color(quiet);
-                    ui.text(&report_text).mono().text_size(small).selectable();
+                    snippet(ui, theme, |ui| {
+                        let words = if self.copied { text::COPIED } else { text::COPY };
+                        let button = segal_cpui::copy_button(ui, theme, &words.to_string(), &report_text);
+                        page.tab_stop(&button);
+                        copy = button.clicked();
+                        ui.text(&report_text).mono().text_size(small).selectable();
+                    });
                     segal_cpui::view!(ui, theme, {
                         <row class="w-full gap-sm items-center">
                             {
-                                let words = if self.copied { text::COPIED } else { text::COPY };
-                                let button = ui.button(words.to_string()).small().outline().response();
-                                page.tab_stop(&button);
-                                copy = button.clicked();
-                                let button = ui.button(tr!(text::OPEN_ISSUE)).small().outline().response();
+                                let button = ui.button(tr!(text::OPEN_ISSUE)).icon_end(cpui::IconName::ExternalLink).small().outline().response();
                                 page.tab_stop(&button);
                                 report_issue = button.clicked();
                             }
@@ -458,7 +462,7 @@ impl GpuReport {
         let report_text = view.text.unwrap_or_default();
         if copy || report_issue {
             // The report is on the clipboard too, for an address too long to carry it.
-            ui.copy_text(&report_text);
+            if report_issue { ui.copy_text(&report_text); }
             self.copied = true;
             ui.request_repaint();
         }
@@ -480,6 +484,11 @@ impl GpuReport {
             };
         }
     }
+}
+
+fn snippet(ui: &mut Ui<'_>, theme: &SegalTheme, contents: impl FnOnce(&mut Ui<'_>)) {
+    ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.small)
+        .bg(theme.palette.canvas).border(1., theme.palette.border).rounded(theme.radii.control).children(contents);
 }
 
 #[cfg(test)]

@@ -1329,7 +1329,7 @@ pub(crate) fn service_key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut Pa
                             // Short on the button, so that it fits a narrow window; whole for
                             // assistive technology.
                             let said = [label.to_string(), common_text::OPEN_AUTH_KEY_WEBPAGE.to_string()].join(": ");
-                            let button = ui.button(key_text::GET_KEY.to_string()).small().ghost().aria_label(&said).row_description(row.description).response();
+                            let button = ui.button(key_text::GET_KEY.to_string()).icon_end(cpui::IconName::ExternalLink).small().ghost().aria_label(&said).row_description(row.description).response();
                             page.tab_stop(&button);
                             get_key = button.clicked();
                             focused |= button.focused();

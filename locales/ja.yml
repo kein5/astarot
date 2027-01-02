@@ -4184,7 +4184,11 @@ cpui:
         # 音声認識を始めたり止めたりし、出力を切り替えるまとまり。
         voice_route:
             title: "リアルタイム音声"
-            summary: "状態: {{state}} | 発話: {{utterances}}件 | 字幕: {{captions}} | Chatbox: {{chatbox}} | TTS: {{tts}}"
+            indicator_state: "状態: {{state}}"
+            indicator_utterances: "発話: {{utterances}}件"
+            indicator_captions: "字幕: {{captions}}"
+            indicator_chatbox: "Chatbox: {{chatbox}}"
+            indicator_tts: "TTS: {{tts}}"
             # summary の {{captions}}。オーバーレイがオフのときは main_page.state_text_disabled を出す。
             caption_unsupported: "非対応"
             caption_open: "表示中"
@@ -4214,6 +4218,7 @@ cpui:
             # The languages of the default workflow, which new ones start with. A saved workflow has its own.
             languages_title: "既定のワークフローの言語"
             languages_description: "新しく作るワークフローも、この言語で始まります。"
+            translator_setup: "まだ翻訳できません。エンジンを選び、この下でモデルやAPIキーなどを設定してください。"
             translator_unavailable: "選べないエンジンは、この言語や今の設定では使えません。APIキーなどは、このページの下にあります。"
             instructions_description: "LLM で翻訳するときに添える指示"
             instructions_placeholder: "例: 丁寧な日本語で自然な会話調に翻訳してください"
