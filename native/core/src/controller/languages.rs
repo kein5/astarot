@@ -291,7 +291,8 @@ impl Core {
                     continue;
                 }
                 let (own, targets, _) = project.shared_preset(preset);
-                if !self.keep_engine(preset_engine, &self.selectable_translation_engines_for(own, targets, &status), own, targets) {
+                // An active workflow must fall back even on a machine with no ready engines.
+                if !self.selectable_translation_engines_for(own, targets, &status).iter().any(|e| e == preset_engine) {
                     self.put_local_in_place(preset);
                 }
             }
@@ -478,8 +479,19 @@ fn language_write<T>(core: &Core, key: Setting<T>, write: impl FnOnce(&Config) -
         // An engine the start-up left unchecked is checked once a tab selects it (#457). One
         // that fails is no longer selectable, so the update below falls back.
         let engines = core.config().read(keys::SELECTED_TRANSLATION_ENGINES);
-        for (_, engine) in engines.iter() {
-            core.ensure_translator(engine);
+        for (tab, engine) in engines.iter() {
+            let configured = core.translator_has_connection_to_check(engine);
+            if !core.ensure_translator(engine) && configured {
+                // A configured engine failed its first check. This is distinct from choosing
+                // an unconfigured engine before setup. A newer choice or connection wins.
+                let _guard = core.language_lock.lock().unwrap();
+                let config = core.config();
+                if config.read(keys::SELECTED_TRANSLATION_ENGINES).engine(tab) == engine
+                    && config.read_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS)[engine] != true
+                {
+                    core.put_local_in_place(tab);
+                }
+            }
         }
     }
     core.update_translation_engine_and_list();

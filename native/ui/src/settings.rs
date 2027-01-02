@@ -4267,7 +4267,7 @@ impl SettingsApp {
                     } else {
                         switch(snap.caption_overlay_open).0
                     };
-                    ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                    ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
                         for (io, state, label) in [
                             (Some(Io::Mic), phase, tr!(route::INDICATOR_STATE, state = snap.phase.label().to_string())),
                             (None, IoState::Off, tr!(route::INDICATOR_UTTERANCES, utterances = snap.utterance_count)),

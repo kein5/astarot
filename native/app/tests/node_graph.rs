@@ -3454,6 +3454,57 @@ fn every_way_to_stop_all_asks_before_it_ends_a_file_recording() {
 }
 
 #[test]
+fn sidebar_dialogs_yield_focus_to_stop_and_quit_confirmation() {
+    use astarot_platform::AppCommand;
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 800., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 5);
+    for key in [ng::sidebar::SETTINGS, ng::sidebar::RESOURCES, PageId::Hotkeys.label()] {
+        for (command, label) in [
+            (AppCommand::StopAll, flow_text::CONFIRM_STOP_ALL),
+            (AppCommand::Quit, astarot_i18n::keys::cpui::safeguard::CONFIRM_QUIT),
+        ] {
+            click_access_node(&mut ctx, &mut target, &mut app, &key.to_string());
+            step_frames(&mut ctx, &mut target, &mut app, 5);
+            assert!(sidebar_dialog_open(&ctx, key));
+            app.apply_command(command);
+            step_frames(&mut ctx, &mut target, &mut app, 5);
+            assert!(!sidebar_dialog_open(&ctx, key));
+            assert_eq!(focused_label(&ctx), label.to_string(), "{key}");
+            ctx.input.push_key(Key::Escape);
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+            assert_ne!(focused_label(&ctx), label.to_string());
+        }
+    }
+    run.shutdown();
+}
+
+#[test]
+fn voice_indicators_fit_the_narrow_page_at_double_scale() {
+    let _lang = astarot_i18n::testing::use_language("en");
+    let run = TestRealtime::start();
+    run.realtime.config().set("UI_SCALING", json!(200)).unwrap();
+    let mut app = run.build_app();
+    app.open_common_settings();
+    app.settings_frame_mut().open_page(PageId::Transcription);
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    let mut target = offscreen_with_jp_fonts(400., 1800., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 8);
+    let tree = ctx.accessibility();
+    for name in ["State: ", "Utterances: ", "Captions: ", "Chatbox: ", "TTS: "] {
+        let bounds = tree.nodes.iter().find_map(|(_, n)| {
+            (n.role() == Role::Image && n.label()?.starts_with(name)).then(|| n.bounds()).flatten()
+        }).unwrap_or_else(|| panic!("missing {name}"));
+        assert!(bounds.x0 >= 0. && bounds.x1 <= 400. && bounds.width() > 0. && bounds.height() > 0., "{name} {bounds:?}");
+    }
+    run.shutdown();
+}
+
+#[test]
 fn one_window_at_a_time_asks_before_stop_all() {
     use astarot_platform::{AppCommand, HotkeyId};
     use astarot_ui::settings::CommandEffect;
