@@ -157,7 +157,7 @@ license are in `licenses/noto-sans-jp/`.
 
 The native app uses [segal-cpui](https://crates.io/crates/segal-cpui) and
 [segal-cpui-macros](https://crates.io/crates/segal-cpui-macros) from crates.io.
-Both use the [MIT License](https://github.com/kein5/segal/blob/b8c1098373600d7af676093710a1e83105e04a67/LICENSE).
+Both use the [MIT License](https://github.com/kein5/segal/blob/29d308c5b09a77e97a712cfe6b51de008aba7659/LICENSE).
 The distribution includes the license and its original copyright notices for both crates.
 
 ## shadcn/ui (component design)
