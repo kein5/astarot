@@ -1397,8 +1397,8 @@ config_page:
                 failed: "음성 데이터를 업데이트 할 수 없습니다. 마이크, 모델 및 폴더 허가를 확인합니다."
             avatar_parameters:
                 label: "아바타의 매개 변수와 연결"
-                lead: "애플리케이션 상태를 아바타로 보내고 ASTAROT을 OSC 위로 제어합니다."
-                desc: "아바타는 ASTAROT을 위해 만들어진 매개 변수를 필요로합니다 (이름은 아래에 나타납니다). ASTAROT은 음성, 번역, 음성 변환기 및 프로시 대화 상태를 OSC 목적지로 전송합니다. 아바타 메뉴 타그글은 번역, 텍스트에서 음성 및 단일 라인 캡션을 전환하고 언어를 선택할 수 있으며, VRChat은 OSCQuery와 함께 PC에서 실행됩니다."
+                lead: "ASTAROT Avatar Link로 상태를 표시하고 메뉴에서 조작합니다."
+                desc: "Unity에서 아바타에 ASTAROT Avatar Link 프리팹을 추가하고 VRChat에 업로드하세요. OSC로 음성 읽기와 번역 등의 상태를 보냅니다. 메뉴에서 조작하려면 PC에서 VRChat을 실행하고 ASTAROT의 고급 설정에서 OSCQuery를 켜세요."
                 state:
                     label: "앱의 상태를 보내기"
                     desc: "텍스트에서 음성까지 듣고 있는지, 번역이 진행되고 있는지, 음성 변환기(RVC)가 실행되고 있는지 여부."

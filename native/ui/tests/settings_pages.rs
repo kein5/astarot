@@ -2713,6 +2713,15 @@ fn experimental_feature_headings_and_leads_stay_single_line_and_keep_talk_ai_con
                     "{language} {width}: switch placement: {switch_bounds:?} vs {heading:?}"
                 );
             }
+            let avatar = text::items::avatar_parameters::LABEL.to_string();
+            let description = tree.nodes.iter()
+                .find(|(_, n)| n.role() == Role::Switch && n.label() == Some(avatar.as_str()))
+                .and_then(|(_, n)| n.description())
+                .expect("avatar switch description");
+            assert!(text::items::avatar_parameters::LEAD.to_string().contains("ASTAROT Avatar Link"));
+            for word in ["ASTAROT Avatar Link", "Unity", "OSCQuery"] {
+                assert!(description.contains(word), "{language}: missing {word} in {description}");
+            }
             // Talk AI switch's accessible description keeps service names, screen sharing, charges and no-auto-start.
             let talk_label = text::items::talk_ai_conversation::LABEL.to_string();
             let talk_desc = tree
