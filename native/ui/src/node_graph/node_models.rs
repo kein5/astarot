@@ -312,8 +312,9 @@ impl NodeModels {
                 ui.row().w_fill().items_center().bg(theme.palette.warning_tint).px(theme.spacing.small)
                     .rounded(theme.radii.small).gap(theme.spacing.xsmall).children(|ui| {
                         ui.icon(IconName::Warning).size(theme.typography.body).text_color(theme.palette.state_warning);
-                        ui.text(words::EXTERNAL_ACTIVE.to_string()).w_fill().text_color(theme.palette.state_warning)
-                            .text_size(theme.typography.description).tooltip(&hint);
+                        let external = ui.text(words::EXTERNAL_ACTIVE.to_string()).w_fill().text_color(theme.palette.state_warning)
+                            .text_size(theme.typography.description).response();
+                        segal_cpui::tooltip(ui, theme, &external, &hint);
                         if segal_cpui::text_link(ui, theme, &words::SERVER_SETTINGS.to_string(), Some(&hint)).clicked() {
                             *action = Some(settings.clone());
                         }
@@ -496,7 +497,12 @@ impl NodeModels {
                         let line = if asr { ui.row() } else { ui.flow() };
                         line.w_fill().gap(xsmall).items_center().children(|ui| {
                             let name = ui.text(&model.name).text_size(theme.typography.body).font_weight(FontWeight::MEDIUM);
-                            if asr { name.w_fill().truncate().tooltip(&model.name); } else { name.response(); }
+                            if asr {
+                                let resp = name.w_fill().truncate().response();
+                                segal_cpui::tooltip(ui, theme, &resp, &model.name);
+                            } else {
+                                name.response();
+                            }
                             if show_recommended {
                                 ui.text(recommended::BADGE.to_string()).text_size(theme.typography.description).text_color(p.state_active);
                             }
@@ -528,8 +534,9 @@ impl NodeModels {
                             note(ui, problem, p.state_failed);
                         }
                         if let Some(warning) = &model.warning {
-                            ui.text(model_catalog::hardware_warning::BADGE.to_string()).text_size(theme.typography.description)
-                                .text_color(p.state_warning).tooltip(warning);
+                            let badge = ui.text(model_catalog::hardware_warning::BADGE.to_string()).text_size(theme.typography.description)
+                                .text_color(p.state_warning).response();
+                            segal_cpui::tooltip(ui, theme, &badge, warning);
                         }
                         if stacked {
                             ui.row().w_fill().justify_end().children(&mut trailing);

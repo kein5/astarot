@@ -91,7 +91,7 @@ pub(super) fn show_field(ui: &mut Ui<'_>, theme: &SegalTheme, project: &Project,
     let under = if editing.can_edit { field } else { ground };
     if under.hovered() || field.focused() {
         let note = if !editing.can_edit { Some(ng::EDIT_LOCKED) } else { editing.makes_copy.then_some(ng::workflow_preset::MAKES_COPY) };
-        ui.tooltip(&under, [Some(said), note.map(|note| note.to_string())].into_iter().flatten().collect::<Vec<_>>().join("\n"));
+        segal_cpui::tooltip(ui, theme, &under, [Some(said), note.map(|note| note.to_string())].into_iter().flatten().collect::<Vec<_>>().join("\n"));
     }
     field
 }

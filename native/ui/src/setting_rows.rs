@@ -885,7 +885,7 @@ pub fn work_of(blocked: Option<Key>) -> Option<FieldWork> {
 
 /// Draws the button of [`Again`] for the row `name`, as a stop of Tab.
 pub fn again_button(ui: &mut Ui<'_>, page: &mut PageUi<'_>, name: &str, description: Option<&str>, again: Again) -> Response {
-    let response = again_icon(ui, name, description, again);
+    let response = again_icon(ui, page.theme(), name, description, again);
     if !again.disabled {
         page.tab_stop(&response);
     }
@@ -893,11 +893,15 @@ pub fn again_button(ui: &mut Ui<'_>, page: &mut PageUi<'_>, name: &str, descript
 }
 
 /// [`again_button`] for a caller that tells the page of the stop itself.
-pub fn again_icon(ui: &mut Ui<'_>, name: &str, description: Option<&str>, again: Again) -> Response {
+pub fn again_icon(ui: &mut Ui<'_>, theme: &SegalTheme, name: &str, description: Option<&str>, again: Again) -> Response {
     let words = again.words.to_string();
-    let side = ui.theme().control_height;
-    ui.button("").icon(IconName::Refresh).icon_only().ghost().w(side).tooltip(&words).disabled(again.disabled)
-        .aria_label([name, words.as_str()].join(": ")).row_description(description).response()
+    let (style, side) = crate::icon_square(ui, false);
+    let response = ui.with_theme(style, |ui| {
+        ui.button("").icon(IconName::Refresh).ghost().w(side).disabled(again.disabled)
+            .aria_label([name, words.as_str()].join(": ")).row_description(description).response()
+    });
+    segal_cpui::tooltip(ui, theme, &response, &words);
+    response
 }
 
 /// The select of a row: what draws it from the row's name and what describes it.
@@ -1101,12 +1105,18 @@ impl Texts {
         if self.confirming == Some(id) && (off || ui.key_pressed(cpui::Key::Escape)) { self.confirming = None; }
         let mut button = |ui: &mut Ui<'_>, words: &str| {
             let title = format!("{label}: {words}");
-            let button = if self.confirming == Some(id) {
-                ui.button(words)
+            let icon_only = self.confirming != Some(id);
+            let response = if icon_only {
+                let (style, side) = crate::icon_square(ui, true);
+                ui.with_theme(style, |ui| {
+                    ui.button("").w(side).icon(IconName::Trash).small().ghost().disabled(off).aria_label(&title).response()
+                })
             } else {
-                ui.button("").icon(IconName::Trash).icon_only().tooltip(&title)
+                ui.button(words).small().ghost().disabled(off).aria_label(&title).response()
             };
-            let response = button.small().ghost().disabled(off).aria_label(title).response();
+            if icon_only {
+                segal_cpui::tooltip(ui, page.theme(), &response, &title);
+            }
             if !off { page.tab_stop(&response); }
             response
         };
@@ -1232,10 +1242,7 @@ fn text_field_opts(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, sp
         style.ring = style.danger;
     }
     let response = ui.with_theme(style, |ui| {
-        let mut input = ui.text_input(&mut field.text).disabled(disabled).aria_label(spec.name).row_description((!hint.is_empty()).then_some(hint.as_str()));
-        if let Some(problem) = &field.problem {
-            input = input.tooltip(problem);
-        }
+        let input = ui.text_input(&mut field.text).disabled(disabled).aria_label(spec.name).row_description((!hint.is_empty()).then_some(hint.as_str()));
         // CPUI draws the placeholder only while the value is empty, and it hides what is typed
         // into a secret field, never the placeholder.
         let input = match spec.placeholder { Some(placeholder) => input.placeholder(placeholder), None => input };
@@ -1243,14 +1250,20 @@ fn text_field_opts(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, sp
             InputKind::Plain => input,
             InputKind::Multiline => input.multiline(4),
             InputKind::Secret => input.password(),
-            InputKind::Path if before.is_empty() => input.mono(),
-            InputKind::Path => input.mono().tooltip(&before),
+            InputKind::Path => input.mono(),
         };
         match spec.width {
             Some(width) => input.w(width).response(),
             None => input.w_fill().response(),
         }
     });
+    let tip = match kind {
+        InputKind::Path if !before.is_empty() => Some(before.as_str()),
+        _ => field.problem.as_deref(),
+    };
+    if let Some(tip) = tip {
+        segal_cpui::tooltip(ui, page.theme(), &response, tip);
+    }
     if let Some(words) = range {
         ui.text(words).text_color(style.muted_foreground);
     }
@@ -1420,7 +1433,11 @@ pub(crate) fn service_key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut Pa
                             // Short on the button, so that it fits a narrow window; whole for
                             // assistive technology.
                             let said = [label.to_string(), common_text::OPEN_AUTH_KEY_WEBPAGE.to_string()].join(": ");
-                            let button = ui.button("").icon(IconName::ExternalLink).icon_only().small().ghost().tooltip(&said).aria_label(&said).row_description(row.description).response();
+                            let (style, side) = crate::icon_square(ui, true);
+                            let button = ui.with_theme(style, |ui| {
+                                ui.button("").w(side).icon(IconName::ExternalLink).small().ghost().aria_label(&said).row_description(row.description).response()
+                            });
+                            segal_cpui::tooltip(ui, theme, &button, &said);
                             page.tab_stop(&button);
                             get_key = button.clicked();
                             focused |= button.focused();
@@ -1531,7 +1548,7 @@ pub fn show_remote_command_hint(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut 
         ui.text(command).mono().truncate().w_fill().text_size(theme.typography.description).selectable();
         let copy = segal_cpui::copy_button(ui, theme, &astarot_i18n::keys::cpui::settings::translation::COPY_COMMAND.to_string(), command);
         page.tab_stop(&copy);
-        ui.tooltip(&copy, command);
+        segal_cpui::tooltip(ui, theme, &copy, command);
     });
 }
 

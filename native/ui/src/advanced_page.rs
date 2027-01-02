@@ -642,13 +642,12 @@ impl AdvancedPage {
                                                             ui.button("")
                                                                 .w(side)
                                                                 .icon(icon)
-                                                                .icon_only()
                                                                 .outline()
                                                                 .disabled(disabled)
                                                                 .aria_label(&said)
-                                                                .tooltip(&words)
                                                                 .response()
                                                         });
+                                                        segal_cpui::tooltip(ui, theme, &response, &words);
                                                         if !disabled {
                                                             page.tab_stop(&response);
                                                         }
@@ -760,7 +759,8 @@ impl AdvancedPage {
                                                         // i18n-exempt: a path of this PC
                                                         // Keep the original string selectable. An unbroken Windows path would
                                                         // otherwise set the minimum width of the entire settings page.
-                                                        ui.text(&config_path).mono().w_fill().truncate().text_size(theme.typography.description).aria_label(&config_path).tooltip(&config_path).selectable();
+                                                        let path_text = ui.text(&config_path).mono().w_fill().truncate().text_size(theme.typography.description).aria_label(&config_path).selectable().response();
+                                                        segal_cpui::tooltip(ui, theme, &path_text, &config_path);
                                                     }
                                                     let disabled = !ready || self.writes.is_pending(rows::CONFIG_FILE);
                                                     let open_words = tr!(text::open_config_filepath::OPEN_FOLDER).to_string();
@@ -771,14 +771,13 @@ impl AdvancedPage {
                                                         ui.button("")
                                                             .w(side)
                                                             .icon(IconName::ExternalLink)
-                                                            .icon_only()
                                                             .small()
                                                             .outline()
                                                             .disabled(disabled)
                                                             .aria_label(&open_words)
-                                                            .tooltip(&open_words)
                                                             .response()
                                                     });
+                                                    segal_cpui::tooltip(ui, theme, &response, &open_words);
                                                     land(ui, page, rows::CONFIG_FILE, &response, disabled);
                                                     open_config = response.clicked() && !disabled;
                                                     focused = response.focused();

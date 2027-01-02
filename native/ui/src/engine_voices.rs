@@ -298,7 +298,11 @@ pub fn show_terms(
                     }
                     let button = ui.button(&label).small().outline().icon_end(cpui::IconName::ExternalLink);
                     let button = match &copy {
-                        Some(whole) => button.aria_label(whole).tooltip(whole).response(),
+                        Some(whole) => {
+                            let response = button.aria_label(whole).response();
+                            segal_cpui::tooltip(ui, theme, &response, whole);
+                            response
+                        }
                         None => button.response(),
                     };
                     stop(&button);

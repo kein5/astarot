@@ -841,7 +841,9 @@ impl SettingsFrame {
             ui.with_theme(unpainted, |ui| {
                 // A toggle has no width of its own to set, so the column stretches it over the field.
                 ui.column().w_fill().items_stretch().children(|ui| {
-                    ui.toggle(&mut open, "").outline().aria_label(&name).aria_value(&full).tooltip(&name).response()
+                    let resp = ui.toggle(&mut open, "").outline().aria_label(&name).aria_value(&full).response();
+                    segal_cpui::tooltip(ui, theme, &resp, &name);
+                    resp
                 })
             })
         });
@@ -1270,6 +1272,11 @@ impl<'f> PageUi<'f> {
     /// The page to draw.
     pub fn id(&self) -> PageId {
         self.id
+    }
+
+    /// The Segal theme used to draw this page.
+    pub fn theme(&self) -> &SegalTheme {
+        &self.theme
     }
 
     /// The widest the page's content gets now. What a container measured is a frame old.

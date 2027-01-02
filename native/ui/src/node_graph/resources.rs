@@ -392,7 +392,7 @@ fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&R
                             let column = ui.row().items_center().gap(theme.spacing.xsmall);
                             (if wide { column.w((NAME * scale).round()) } else { column.w_fill() }).children(|ui| {
                                 let shown = ui.text(&title).w_fill().text_size(theme.typography.body).truncate().response();
-                                ui.tooltip(&shown, shared_note.as_ref().map_or_else(|| title.clone(), |note| format!("{title}\n{note}")));
+                                segal_cpui::tooltip(ui, theme, &shown, shared_note.as_ref().map_or_else(|| title.clone(), |note| format!("{title}\n{note}")));
                                 if let Some(note) = &shared_note {
                                     ui.row().bg(p.surface_elevated).rounded(4.).px(theme.spacing.xsmall).children(|ui| {
                                         ui.text(words::SHARED.to_string()).aria_label(note).text_size(small).text_color(p.secondary_text);
@@ -427,14 +427,14 @@ fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&R
                         ui.column().min_w((AMOUNT * scale).round()).items_end().children(|ui| {
                             let shown = ui.text(&amount).mono().text_size(small).response();
                             if !each.measured && each.load != Load::default() {
-                                ui.tooltip(&shown, text::UNMEASURED_HINT.to_string());
+                                segal_cpui::tooltip(ui, theme, &shown, text::UNMEASURED_HINT.to_string());
                             }
                         });
                     };
                     let mut button = |ui: &mut Ui<'_>| {
                         let label = tr!(words::OPEN_NODE, name = title.clone()).to_string();
                         let button = crate::setting_rows::text_link_labeled(ui, theme, &words::OPEN.to_string(), &label, None);
-                        ui.tooltip(&button, &label);
+                        segal_cpui::tooltip(ui, theme, &button, &label);
                         if button.clicked() {
                             open = Some(each.node.clone());
                         }

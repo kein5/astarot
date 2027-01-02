@@ -581,9 +581,8 @@ impl SavedPhrasesPage {
                             .text_color(p.description_text)
                             .aria_label(&lead_label)
                             .aria_description(&details_tip)
-                            .tooltip(&details_tip)
                             .response();
-                        let _ = info;
+                        segal_cpui::tooltip(ui, theme, &info, &details_tip);
                         if !hotkeys.is_supported() {
                             segal_cpui::view!(ui, theme, {
                                 <status_readout tone={ReadoutTone::Warning} message={&hotkeys::UNSUPPORTED.to_string()} />
@@ -696,6 +695,7 @@ impl SavedPhrasesPage {
                                                     });
                                                 let toggle = icon_button(
                                                     ui,
+                                                    theme,
                                                     if is_open { IconName::ChevronUp } else { IconName::ChevronDown },
                                                     false,
                                                     &toggle_label,
@@ -892,7 +892,7 @@ impl SavedPhrasesPage {
                 ui.icon(icon).size(icon_size).text_color(color);
                 ui.text(&label).text_size(text_size).text_color(color);
             });
-        ui.tooltip_with(&resp, tooltip);
+        segal_cpui::tooltip(ui, theme, &resp, tooltip);
     }
 
     /// Inline drawer under the selected slot: concise audio summary on the left and icon-only
@@ -972,7 +972,7 @@ impl SavedPhrasesPage {
                                     let play_off = locked || playing;
                                     let play_tip = text::audio::PLAY.to_string();
                                     let play_aria = tr!(text::audio::PLAY_FOR, number = number).to_string();
-                                    let play = icon_button(ui, IconName::Play, play_off, &play_aria, &play_tip, Some(full_status));
+                                    let play = icon_button(ui, theme, IconName::Play, play_off, &play_aria, &play_tip, Some(full_status));
                                     if !play_off {
                                         page.tab_stop(&play);
                                     }
@@ -988,7 +988,7 @@ impl SavedPhrasesPage {
                                 let choose_off = locked || !dialogs.is_available() || dialogs.is_pending(&picker(id));
                                 let choose_words = path_picker::CHOOSE_FILE.to_string();
                                 let choose_aria = [label.as_str(), choose_words.as_str()].join(": ");
-                                let choose = icon_button(ui, IconName::Folder, choose_off, &choose_aria, &choose_words, Some(full_status));
+                                let choose = icon_button(ui, theme, IconName::Folder, choose_off, &choose_aria, &choose_words, Some(full_status));
                                 if !choose_off {
                                     page.tab_stop(&choose);
                                 }
@@ -1006,7 +1006,7 @@ impl SavedPhrasesPage {
                                     let stop_off = !ready || self.record.is_pending();
                                     let stop_tip = text::audio::STOP.to_string();
                                     let stop_aria = tr!(text::audio::STOP_FOR, number = number).to_string();
-                                    let stop = icon_button(ui, IconName::Stop, stop_off, &stop_aria, &stop_tip, Some(full_status));
+                                    let stop = icon_button(ui, theme, IconName::Stop, stop_off, &stop_aria, &stop_tip, Some(full_status));
                                     if !stop_off {
                                         page.tab_stop(&stop);
                                     }
@@ -1023,7 +1023,7 @@ impl SavedPhrasesPage {
                                     let record_off = !ready || busy || recording_elsewhere || slot.text.trim().is_empty();
                                     let record_tip = text::audio::RECORD.to_string();
                                     let record_aria = tr!(text::audio::RECORD_FOR, number = number).to_string();
-                                    let record = icon_button(ui, IconName::Mic, record_off, &record_aria, &record_tip, Some(full_status));
+                                    let record = icon_button(ui, theme, IconName::Mic, record_off, &record_aria, &record_tip, Some(full_status));
                                     if !record_off {
                                         page.tab_stop(&record);
                                     }
@@ -1045,7 +1045,7 @@ impl SavedPhrasesPage {
                                 ui.key("remove", |ui| {
                                     let remove_tip = text::audio::REMOVE.to_string();
                                     let remove_aria = tr!(text::audio::REMOVE_FOR, number = number).to_string();
-                                    let remove = icon_button(ui, IconName::Close, locked, &remove_aria, &remove_tip, Some(full_status));
+                                    let remove = icon_button(ui, theme, IconName::Close, locked, &remove_aria, &remove_tip, Some(full_status));
                                     if !locked {
                                         page.tab_stop(&remove);
                                     }
@@ -1067,6 +1067,7 @@ impl SavedPhrasesPage {
 
 fn icon_button(
     ui: &mut Ui<'_>,
+    theme: &SegalTheme,
     icon: IconName,
     disabled: bool,
     aria_label: &str,
@@ -1076,7 +1077,7 @@ fn icon_button(
     let mut style = ui.theme();
     let side = style.control_height_sm;
     style.spacing = 0.0;
-    ui.with_theme(style, |ui| {
+    let response = ui.with_theme(style, |ui| {
         let btn = ui
             .button("")
             .w(side)
@@ -1084,13 +1085,14 @@ fn icon_button(
             .small()
             .ghost()
             .disabled(disabled)
-            .aria_label(aria_label)
-            .tooltip(tooltip);
+            .aria_label(aria_label);
         match description {
             Some(desc) => btn.aria_description(desc).response(),
             None => btn.response(),
         }
-    })
+    });
+    segal_cpui::tooltip(ui, theme, &response, tooltip);
+    response
 }
 
 /// Sends the saved phrases, for their hotkeys and the control panel's buttons.

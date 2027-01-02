@@ -36,7 +36,7 @@ impl Share {
     pub fn import(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, key: &'static str, actions: &mut Vec<NodeGraphAction>) -> bool {
         let free = !cx.projects.busy;
         let answer = dialog(ui, cx.theme, key, &words::IMPORT_TITLE.to_string(), |ui| {
-            let field = self.import.show(ui, None, flow_text::SHARE_PATH, flow_text::PICK_IMPORT, PickKind::File, free);
+            let field = self.import.show(ui, cx.theme, None, flow_text::SHARE_PATH, flow_text::PICK_IMPORT, PickKind::File, free);
             ui.focus_on_open(&field);
             let ready = free && self.import.ready(ui);
             crate::confirm::answers(ui, cx.theme, |ui| {
@@ -110,7 +110,7 @@ impl Share {
                 }
             });
             ui.text(words::EXPORT_DESTINATION.to_string()).text_size(theme.typography.description);
-            let field = self.export.show(ui, None, flow_text::SHARE_PATH, flow_text::PICK_EXPORT, PickKind::Save, free);
+            let field = self.export.show(ui, theme, None, flow_text::SHARE_PATH, flow_text::PICK_EXPORT, PickKind::Save, free);
             ui.focus_on_open(&field);
             if refused {
                 status_readout(ui, theme, ReadoutTone::Failed, &flow_text::SHARE_FAILED.to_string());

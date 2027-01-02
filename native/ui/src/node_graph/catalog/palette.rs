@@ -183,7 +183,11 @@ impl AddNodeDialog {
                             submit = field.submitted() && plain;
                             if field.focused() && plain && ui.take_key(Key::Escape) { action = Some(AddDialogAction::Close); }
                             let filters = if !narrow { self.browser.filters(ui, theme, scale) } else { Vec::new() };
-                            let x = ui.button("").icon(IconName::Close).icon_only().small().ghost().aria_label(&close).tooltip(&close).response();
+                            let (style, side) = crate::icon_square(ui, true);
+                            let x = ui.with_theme(style, |ui| {
+                                ui.button("").w(side).icon(IconName::Close).small().ghost().aria_label(&close).response()
+                            });
+                            segal_cpui::tooltip(ui, theme, &x, &close);
                             if x.clicked() { action = Some(AddDialogAction::Close); }
                             stops.add(&x);
                             stops.add(&field);
@@ -317,7 +321,7 @@ impl Browser {
                     stops.add(&response);
                     if response.focused() || (selected && self.reveal) { ui.scroll_into_view(&response); }
                     if pressed(ui,&response) { self.select(section); }
-                    ui.tooltip(&response,&name);
+                    segal_cpui::tooltip(ui, theme, &response, &name);
                 }
             });
         });
@@ -361,7 +365,7 @@ impl Browser {
                             if (response.focused() && !self.reveal) || (selected && self.reveal) { ui.scroll_into_view(&response); }
                             if response.focused() { focused = Some(index); }
                             if response.hovered() && self.pointer != ui.input().pointer { hovered = Some(index); }
-                            ui.tooltip(&response,format!("{}\n{}",entry.aria(),entry.description));
+                            segal_cpui::tooltip(ui, theme, &response, format!("{}\n{}", entry.aria(), entry.description));
                         }
                     });
                 }
@@ -413,10 +417,14 @@ impl Browser {
                     let text = fit_text_width(p,font,&entry.description,(limit-x-5.).max(1.));
                     p.text(font,(x,y-7.5*scale),&text,pal.secondary_text);
                 });
-            ui.tooltip(&response,description);
-            let star = ui.button("").icon(IconName::Star).icon_only().small();
-            let star = if favorite {star.outline()} else {star.ghost()};
-            let star = star.aria_label(&name).tooltip(&name).response();
+            segal_cpui::tooltip(ui, theme, &response, description);
+            let (style, side) = crate::icon_square(ui, true);
+            let star = ui.with_theme(style, |ui| {
+                let star = ui.button("").w(side).icon(IconName::Star).small();
+                let star = if favorite {star.outline()} else {star.ghost()};
+                star.aria_label(&name).response()
+            });
+            segal_cpui::tooltip(ui, theme, &star, &name);
             stops.add(&star);
             if star.clicked() {
                 if favorite { self.favorites.retain(|old| *old != id); }

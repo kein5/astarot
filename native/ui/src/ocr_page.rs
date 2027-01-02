@@ -582,7 +582,9 @@ impl OcrPage {
                         <status_readout tone={tone} message={&words} />
                     });
                     let disabled = !ready || self.readiness_read.is_pending();
-                    let response = ui.button("").icon(cpui::IconName::Refresh).tooltip(text::models::REFRESH.to_string()).aria_label(text::models::REFRESH.to_string()).small().outline().disabled(disabled).response();
+                    let refresh_words = text::models::REFRESH.to_string();
+                    let response = ui.button("").icon(cpui::IconName::Refresh).aria_label(&refresh_words).small().outline().disabled(disabled).response();
+                    segal_cpui::tooltip(ui, theme, &response, &refresh_words);
                     land(ui, page, rows::STATUS, &response, disabled);
                     again = response.clicked() && !disabled;
                 }

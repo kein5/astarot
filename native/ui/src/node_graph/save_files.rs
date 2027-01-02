@@ -94,7 +94,7 @@ impl SaveFiles {
                         ui.text(words::FILE_CHAT_SCOPE).text_size(theme.typography.description).w_fill().text_color(quiet);
                     }
                 });
-                let field = self.folder.show(ui, None, words::FILE_FOLDER, words::PICK_FOLDER, PickKind::Folder, free);
+                let field = self.folder.show(ui, theme, None, words::FILE_FOLDER, words::PICK_FOLDER, PickKind::Folder, free);
                 ui.focus_on_open(&field);
                 start = Some(FileAction::Start(Box::new(project.clone()), self.folder.path.clone(), projects.epoch));
             } else if nothing_shown {

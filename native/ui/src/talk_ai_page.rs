@@ -1151,14 +1151,13 @@ impl TalkAiPage {
                 ui.button("")
                     .w(side)
                     .icon(IconName::Refresh)
-                    .icon_only()
                     .small()
                     .outline()
                     .disabled(disabled)
                     .aria_label(&check_label)
-                    .tooltip(&check_label)
                     .response()
             });
+            segal_cpui::tooltip(ui, theme, &button, &check_label);
             if !disabled {
                 page.tab_stop(&button);
                 clicked = button.clicked();
@@ -1483,8 +1482,12 @@ impl TalkAiPage {
                                 <text class="w-full">{hint.to_string()}</text>
                             });
                             let label = cx::COPY.to_string();
-                            let copy = ui.button("").small().outline().icon(IconName::Copy).icon_only()
-                                .aria_label(&label).tooltip(&label).response();
+                            let (style, side) = crate::icon_square(ui, true);
+                            let copy = ui.with_theme(style, |ui| {
+                                ui.button("").w(side).small().outline().icon(IconName::Copy)
+                                    .aria_label(&label).response()
+                            });
+                            segal_cpui::tooltip(ui, theme, &copy, &label);
                             page.tab_stop(&copy);
                             if copy.clicked() {
                                 // i18n-exempt: literal command for the user's terminal.

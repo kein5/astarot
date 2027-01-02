@@ -57,7 +57,7 @@ fn row<R>(ui: &mut Ui<'_>, theme: &SegalTheme, words: RowWords<'_>, end: impl Fn
     let said = match words.hint {
         Some(hint) => {
             let (_, said) = ui.column().w_fill().children_with_response(body);
-            ui.tooltip(&said, hint);
+            segal_cpui::tooltip(ui, theme, &said, hint);
             Some(said)
         }
         // They leave the pointer to the row, which may open something.
@@ -70,8 +70,13 @@ fn row<R>(ui: &mut Ui<'_>, theme: &SegalTheme, words: RowWords<'_>, end: impl Fn
 }
 
 /// A button that is an icon alone. `said` is its name where `hint` says less.
-pub(super) fn icon_button(ui: &mut Ui<'_>, icon: IconName, hint: &str, said: Option<&str>) -> Response {
-    ui.button("").icon(icon).icon_only().ghost().small().aria_label(said.unwrap_or(hint)).tooltip(hint).response()
+pub(super) fn icon_button(ui: &mut Ui<'_>, theme: &SegalTheme, icon: IconName, hint: &str, said: Option<&str>) -> Response {
+    let (style, side) = crate::icon_square(ui, true);
+    let response = ui.with_theme(style, |ui| {
+        ui.button("").w(side).icon(icon).ghost().small().aria_label(said.unwrap_or(hint)).response()
+    });
+    segal_cpui::tooltip(ui, theme, &response, hint);
+    response
 }
 
 /// The gap CPUI keeps between a switch and its words, also when it has none: it would leave the
@@ -198,7 +203,7 @@ pub(super) fn button_row(ui: &mut Ui<'_>, theme: &SegalTheme, mark: &str, words:
         shortened = line(p, theme.typography.body, after, end, words, theme.palette.text);
     });
     if shortened {
-        ui.tooltip(&button, words);
+        segal_cpui::tooltip(ui, theme, &button, words);
     }
     button
 }
@@ -251,7 +256,7 @@ mod tests {
             ui.column().fill().p(12.0).children(|ui| {
                 let words = RowWords { hint: self.hint, ..RowWords::new("Workflow row") };
                 let (switch, by_row) = switch_row(ui, &self.theme, words, &mut self.on, Said { name: "Workflow row", detail: None }, self.disabled, |ui| {
-                    let button = icon_button(ui, IconName::Diagram, "Open in graph", None);
+                    let button = icon_button(ui, &self.theme, IconName::Diagram, "Open in graph", None);
                     if button.clicked() {
                         self.before_clicks += 1;
                         return true;

@@ -487,7 +487,9 @@ impl FirstRun {
                                     for lens in [8.,18.] { draw.rounded(Rect::new(x+lens-2.,12.,4.,4.),2.,ink); }
                                 }
                             });
-                            ui.radio(&mut environment, choice, &words).tooltip(choice.description()).response()
+                            let radio = ui.radio(&mut environment, choice, &words).response();
+                            segal_cpui::tooltip(ui, theme, &radio, choice.description());
+                            radio
                         });
                     if card.clicked() { environment = choice; ui.focus(&radio); }
                     if short && !ready && choice == Environment::ALL[0] {
@@ -538,7 +540,9 @@ impl FirstRun {
                                                     ui.icon(icon).size(theme.typography.body).text_color(p.secondary_text);
                                                 });
                                                 ui.text(purpose.label().to_string()).w_fill().font_weight(FontWeight::MEDIUM);
-                                                ui.checkbox(&mut checked, "").aria_label(&words).tooltip(&words).disabled(last).response()
+                                                let checkbox = ui.checkbox(&mut checked, "").aria_label(&words).disabled(last).response();
+                                                segal_cpui::tooltip(ui, theme, &checkbox, &words);
+                                                checkbox
                                             });
                                             ui.text(hint.to_string()).w_fill().text_size(theme.typography.description).text_color(p.secondary_text);
                                             response
@@ -659,8 +663,8 @@ impl FirstRun {
                         ui.text(words).text_size(small).w_fill().aria_label(summary).text_color(theme.palette.secondary_text);
                     }
                     if !progress.original_captions {
-                        let create = ui.button(tr!(astarot_i18n::keys::node_graph::sidebar::EMPTY)).outline().small()
-                            .tooltip(astarot_i18n::keys::node_graph::TEMPLATE_HINT.to_string()).response();
+                        let create = ui.button(tr!(astarot_i18n::keys::node_graph::sidebar::EMPTY)).outline().small().response();
+                        segal_cpui::tooltip(ui, theme, &create, astarot_i18n::keys::node_graph::TEMPLATE_HINT.to_string());
                         first_focus = Some(create);
                         if create.clicked() {
                             outcome.create_workflow = true;
@@ -827,17 +831,17 @@ impl FirstRun {
                 ];
                 ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
                     for (project, node) in to_choose_again.into_iter().flatten() {
-                        let open_node = open_node_button(ui, node);
+                        let open_node = open_node_button(ui, theme, node);
                         if open_node.clicked() {
                             outcome.open_node = Some((project.id, node.id.clone()));
                         }
                     }
-                    let open_device = open_page_button(ui, PageId::Device, None);
+                    let open_device = open_page_button(ui, theme, PageId::Device, None);
                     if open_device.clicked() {
                         outcome.open_page = Some(PageId::Device);
                     }
                     if *virtual_mic_required && *virtual_mic == Some(false) {
-                        let guide = outline_button_in_room(ui, &tr!(text::found::VIRTUAL_MIC_OPEN).to_string());
+                        let guide = outline_button_in_room(ui, theme, &tr!(text::found::VIRTUAL_MIC_OPEN).to_string());
                         if guide.clicked() {
                             outcome.open_virtual_mic_guide = true;
                         }
@@ -852,7 +856,7 @@ impl FirstRun {
             checklist.row(ui, vrchat, own_text::STEP_VRCHAT, |ui| {
                 if let StepDetail::Vrchat { presence } = vrchat.detail {
                     found_line(ui, theme, presence.tone(), &format!("{}: {}", tr!(text::found::VRCHAT), presence.words()));
-                    let open_vrchat = open_page_button(ui, PageId::Vrchat, None);
+                    let open_vrchat = open_page_button(ui, theme, PageId::Vrchat, None);
                     if open_vrchat.clicked() {
                         outcome.open_page = Some(PageId::Vrchat);
                     }
@@ -877,7 +881,7 @@ impl FirstRun {
             }
             ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
                 if captions.needed {
-                    let open_captions = open_page_button(ui, PageId::Vr, None);
+                    let open_captions = open_page_button(ui, theme, PageId::Vr, None);
                     if open_captions.clicked() {
                         outcome.open_page = Some(PageId::Vr);
                     }
@@ -908,7 +912,8 @@ impl FirstRun {
                     if later.clicked() {
                         *close = true;
                     }
-                    let done = ui.button(tr!(text::DONE)).small().outline().tooltip(own_text::DONE_HINT.to_string()).response();
+                    let done = ui.button(tr!(text::DONE)).small().outline().response();
+                    segal_cpui::tooltip(ui, theme, &done, own_text::DONE_HINT.to_string());
                     if done.clicked() {
                         // Ends the suggestion; nothing is turned on.
                         if let Some(link) = link.filter(|link| link.is_ready()) {
@@ -1054,12 +1059,15 @@ impl Checklist<'_> {
                     let heading = ui.text(&title).aria_role(Role::Heading).aria_label(format!("{number}. {title}")).font_weight(FontWeight::SEMIBOLD);
                     if narrow { heading.w_fill(); } else { heading.w(self.title_width); }
                     if !summary.is_empty() {
-                        ui.text(&summary).w_fill().truncate().tooltip(&summary).text_color(p.secondary_text).text_size(theme.typography.description);
+                        let summary_resp = ui.text(&summary).w_fill().truncate().text_color(p.secondary_text).text_size(theme.typography.description).response();
+                        segal_cpui::tooltip(ui, theme, &summary_resp, &summary);
                     }
                     if narrow && step.needed { status_pill(ui, theme, &state, color); }
                 });
                 if !narrow && step.needed { status_pill(ui, theme, &state, color); }
-                ui.button("").small().icon(icon).ghost().aria_label(&title).tooltip(&hint).aria_description(&hint).response()
+                let toggle = ui.button("").small().icon(icon).ghost().aria_label(&title).aria_description(&hint).response();
+                segal_cpui::tooltip(ui, theme, &toggle, &hint);
+                toggle
             });
             if open {
                 separator(ui, theme);
@@ -1256,14 +1264,16 @@ fn show_feature_row(ui: &mut Ui<'_>, theme: &SegalTheme, item: &FeatureProgress,
             ui.button(own_text::STEP_SETTINGS).icon_end(cpui::IconName::ArrowRight)
         };
         let button = if primary { button.primary() } else { button.outline() };
-        if button.small().aria_label(&label).tooltip(&label).clicked() {
+        let button_resp = button.small().aria_label(&label).response();
+        segal_cpui::tooltip(ui, theme, &button_resp, &label);
+        if button_resp.clicked() {
             outcome.open_page = Some(item.target);
         }
     });
 }
 
-fn open_page_button(ui: &mut Ui<'_>, page: PageId, action: Option<String>) -> cpui::Response {
-    outline_button_in_room(ui, &page_button_label(page, action))
+fn open_page_button(ui: &mut Ui<'_>, theme: &SegalTheme, page: PageId, action: Option<String>) -> cpui::Response {
+    outline_button_in_room(ui, theme, &page_button_label(page, action))
 }
 
 fn page_button_label(page: PageId, action: Option<String>) -> String {

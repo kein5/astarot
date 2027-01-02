@@ -415,7 +415,7 @@ impl FormatEditor {
                                     );
                                 });
                             });
-                        ui.tooltip(&header_resp, &description);
+                        segal_cpui::tooltip(ui, theme, &header_resp, &description);
 
                         segal_cpui::view!(ui, theme, {
                             <row class="gap-sm items-center">
@@ -463,7 +463,7 @@ impl FormatEditor {
                                 let help = format_text::example_view::LEGEND.to_string();
                                 let toggle = ui.toggle(&mut self.legend_open, "").small().icon(IconName::Info)
                                     .aria_label(&help).response();
-                                ui.tooltip(&toggle, &help);
+                                segal_cpui::tooltip(ui, theme, &toggle, &help);
                                 page.tab_stop(&toggle);
                             });
 

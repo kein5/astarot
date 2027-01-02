@@ -48,8 +48,12 @@ pub(super) fn show_sidebar_dialog(
         .children(|ui| {
             ui.column().absolute().top(pad * 0.5).right(pad).children(|ui| {
                 let close = sidebar::CLOSE_DIALOG.to_string();
-                let button = ui.button("").icon(IconName::Close).icon_only().ghost().small()
-                    .aria_label(&close).tooltip(&close).response();
+                let (style, side) = crate::icon_square(ui, true);
+                let button = ui.with_theme(style, |ui| {
+                    ui.button("").w(side).icon(IconName::Close).ghost().small()
+                        .aria_label(&close).response()
+                });
+                segal_cpui::tooltip(ui, theme, &button, &close);
                 focus_when_shown(ui, &button);
                 if button.clicked() {
                     ui.close_dialog(SIDEBAR_DIALOG);

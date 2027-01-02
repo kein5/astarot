@@ -4368,10 +4368,10 @@ impl SettingsApp {
                                             );
                                         let start = ui.button(tr!(text::voice_route::START));
                                         let start_resp = (if can_start { start.primary() } else { start.ghost() })
-                                            .tooltip(desc)
                                             .disabled(!can_start)
                                             .aria_description(desc)
                                             .response();
+                                        segal_cpui::tooltip(ui, theme, &start_resp, desc);
                                         if can_start && start_resp.clicked() {
                                             realtime_actions.start_mic = true;
                                         }
@@ -4439,7 +4439,7 @@ impl SettingsApp {
                                     let again = crate::setting_rows::Again { words: text::voice_route::REFRESH_DEVICES, disabled: false };
                                     // While the automatic choice is on the select takes no keyboard: the
                                     // result then lands on the button beside it.
-                                    let refresh = crate::setting_rows::again_icon(ui, label, Some(desc), again);
+                                    let refresh = crate::setting_rows::again_icon(ui, theme, label, Some(desc), again);
                                     if self.auto_mic_select {
                                         page.reveal_target(ui, "voice_route.microphone", &refresh);
                                     } else {
@@ -5515,10 +5515,13 @@ fn render_voice_actions(
         let width = ui.theme().control_height_sm;
         if can_stop {
             let scope = voice.stop_scope().to_string();
-            let stop = ui.with_theme(danger_theme(&ui.theme(), theme), |ui| {
-                ui.button("").icon(cpui::IconName::Stop).icon_only().small().outline()
-                    .aria_label(voice.stop_name()).aria_description(&scope).tooltip(&scope).response()
+            let mut danger = danger_theme(&ui.theme(), theme);
+            danger.spacing = 0.0;
+            let stop = ui.with_theme(danger, |ui| {
+                ui.button("").w(width).icon(cpui::IconName::Stop).small().outline()
+                    .aria_label(voice.stop_name()).aria_description(&scope).response()
             });
+            segal_cpui::tooltip(ui, theme, &stop, &scope);
             if stop.clicked() {
                 *stop_speech_clicked = true;
             }
@@ -5543,8 +5546,8 @@ fn render_voice_actions(
             .small()
             .disabled(!voice_ready || voice.resume_blocked())
             .aria_label(&mute_name)
-            .tooltip(&mute_scope)
             .response();
+        segal_cpui::tooltip(ui, theme, &mute, &mute_scope);
         if mute.changed() {
             *toggle_mute_clicked = true;
         }

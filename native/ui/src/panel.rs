@@ -387,8 +387,10 @@ impl ControlPanel {
         let active = cx.ready && (view.audience.any_live() || view.projects.recording || view.projects.saving.is_some() || cx.voice.stop_offered()
             || cx.switches.iter().any(|switch| switch.on || switch.pending)
             || cx.talk.as_ref().is_some_and(crate::settings::talk_ai::visible));
-        let stop = ui.button(tr!(flow_text::STOP_ALL)).small().outline().disabled(!active);
-        let stop = if active { stop.response() } else { stop.tooltip(astarot_i18n::keys::cpui::settings::translation::IDLE).response() };
+        let stop = ui.button(tr!(flow_text::STOP_ALL)).small().outline().disabled(!active).response();
+        if !active {
+            segal_cpui::tooltip(ui, cx.theme, &stop, astarot_i18n::keys::cpui::settings::translation::IDLE);
+        }
         if active {
             self.stops.add(&stop);
             if stop.clicked() {
@@ -496,7 +498,8 @@ impl ControlPanel {
                     if !self.destinations.is_empty() {
                         let hint = format!("{}\n{}", self.destinations, astarot_i18n::keys::message_outputs::REMOVE);
                         let targets = ui.button(&self.destinations).small().ghost().w_fill()
-                            .aria_label(&self.destinations).aria_description(&astarot_i18n::keys::message_outputs::REMOVE.to_string()).tooltip(&hint).response();
+                            .aria_label(&self.destinations).aria_description(&astarot_i18n::keys::message_outputs::REMOVE.to_string()).response();
+                        segal_cpui::tooltip(ui, theme, &targets, &hint);
                         self.stops.add(&targets);
                         if targets.clicked() { self.details = !self.details; }
                         if self.details {
@@ -521,7 +524,8 @@ impl ControlPanel {
                             if let Some((_, text, targets)) = &self.previous {
                                 let hint = if locked { words::CLEAR_FIRST.to_string() } else { format!("{} · {targets}", words::PREVIOUS) };
                                 let edit = ui.button(words::CORRECT.to_string()).small().outline()
-                                    .disabled(locked).aria_description(&hint).tooltip(&hint).response();
+                                    .disabled(locked).aria_description(&hint).response();
+                                segal_cpui::tooltip(ui, theme, &edit, &hint);
                                 if !locked { self.stops.add(&edit); }
                                 if edit.clicked() && !locked {
                                     *draft = format!("{}{text}", words::CORRECTION);
@@ -530,8 +534,10 @@ impl ControlPanel {
                             }
                             if self.held_count > 0 {
                                 let name = format!("{} ({})", words::HELD, self.held_count);
-                                let open = ui.button(&name).small().outline().disabled(locked)
-                                    .when(locked, |b| b.tooltip(words::CLEAR_FIRST.to_string())).response();
+                                let open = ui.button(&name).small().outline().disabled(locked).response();
+                                if locked {
+                                    segal_cpui::tooltip(ui, theme, &open, words::CLEAR_FIRST.to_string());
+                                }
                                 if !locked { self.stops.add(&open); }
                                 if open.clicked() && !locked { actions.push(PanelAction::OpenHeld); }
                             }
@@ -685,7 +691,7 @@ impl ControlPanel {
                             let badge = (idx + 1).to_string();
                             let button = button_row(ui, theme, &badge, &act.label, &aria, enabled);
                             if !desc.is_empty() {
-                                ui.tooltip(&button, desc);
+                                segal_cpui::tooltip(ui, theme, &button, desc);
                             }
                             if enabled {
                                 self.stops.add(&button);

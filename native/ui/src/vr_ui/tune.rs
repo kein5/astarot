@@ -210,7 +210,9 @@ pub(super) fn show(ui: &mut Ui<'_>, theme: &SegalTheme, tune: &Tune) -> Option<C
             {
                 let reset = |ui: &mut Ui<'_>| {
                     let name = words::RESET.to_string();
-                    if ui.button(&name).small().icon(IconName::Undo).ghost().aria_label(&name).tooltip(&name).disabled(!tune.on || !is_moved(&tune.look)).clicked() {
+                    let btn = ui.button(&name).small().icon(IconName::Undo).ghost().aria_label(&name).disabled(!tune.on || !is_moved(&tune.look)).response();
+                    segal_cpui::tooltip(ui, theme, &btn, &name);
+                    if btn.clicked() {
                         change.set(Some(Change::ResetPlace(tune.log)));
                     }
                 };
@@ -350,7 +352,12 @@ fn stepper(ui: &mut Ui<'_>, theme: &SegalTheme, look: &Value, field: &'static st
                     }
                     let step = Step { field, up };
                     let name = name.to_string();
-                    if ui.button("").icon(icon).icon_only().outline().aria_label(&name).tooltip(&name).disabled(step.of(look).is_none()).clicked() {
+                    let (style, side) = crate::icon_square(ui, false);
+                    let btn = ui.with_theme(style, |ui| {
+                        ui.button("").w(side).icon(icon).outline().aria_label(&name).disabled(step.of(look).is_none()).response()
+                    });
+                    segal_cpui::tooltip(ui, theme, &btn, &name);
+                    if btn.clicked() {
                         pressed = Some(step);
                     }
                 }

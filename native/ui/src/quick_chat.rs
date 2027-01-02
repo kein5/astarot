@@ -430,7 +430,7 @@ impl QuickChat {
                                                 let (button, anchor) = tool(ui, theme, scale, TOOL_SIDE, theme.palette.state_active, |ui, side| {
                                                     ui.button("").w(side).small().ghost().icon(IconName::Edit).aria_label(&name).response()
                                                 });
-                                                ui.tooltip_with(&anchor, &name).focus_trigger(&button).side(Side::Top).align(Align::End);
+                                                segal_cpui::tooltip(ui, theme, &anchor, &name).focus_trigger(&button).side(Side::Top).align(Align::End);
                                                 self.has_keyboard |= button.focused();
                                                 if button.clicked() {
                                                     actions.push(QuickChatAction::Edit);
@@ -540,7 +540,7 @@ impl QuickChat {
         // Beside the button it covers only the empty tray. Words in the tray stay readable.
         let narrow = ui.window_size().0 < NARROW * scale;
         let (side, align) = if said.is_some() || narrow { (Side::Top, Align::End) } else { (Side::Left, Align::Center) };
-        ui.tooltip_with(&anchor, &hint).focus_trigger(&button).side(side).align(align).children(|ui| {
+        segal_cpui::tooltip(ui, theme, &anchor, &hint).focus_trigger(&button).side(side).align(align).children(|ui| {
             enter_keys(ui, theme, cx.enter_sends);
             if !self.destinations.is_empty() {
                 ui.text(&self.destinations).w(240.0 * scale).text_size(theme.typography.description);
@@ -562,7 +562,7 @@ impl QuickChat {
                     .disabled(cx.state == QuickChatState::NotReady).response()
             })
         });
-        ui.tooltip(&button, &name);
+        segal_cpui::tooltip(ui, theme, &button, &name);
         self.controls.push(anchor.rect());
         self.has_keyboard |= button.focused();
         button.clicked()
@@ -578,7 +578,7 @@ impl QuickChat {
                 ui.button("").w(side).small().ghost().icon(IconName::Close).aria_label(&name).response()
             })
         });
-        ui.tooltip_with(&anchor, &name).focus_trigger(&button).side(Side::Top).align(Align::End).children(|ui| {
+        segal_cpui::tooltip(ui, theme, &anchor, &name).focus_trigger(&button).side(Side::Top).align(Align::End).children(|ui| {
             key_caps(ui, theme, &[(&["Esc"], &name)]);
         });
         self.controls.push(anchor.rect());
@@ -703,7 +703,7 @@ fn status(ui: &mut Ui<'_>, theme: &SegalTheme, said: &Said, scale: f32) {
                 let shown = ui.text(full).w_fill().truncate().text_size(theme.typography.readout)
                     .font_weight(FontWeight::MEDIUM).text_color(color)
                     .aria_role(Role::Status).aria_label(full).response();
-                ui.tooltip(&shown, full);
+                segal_cpui::tooltip(ui, theme, &shown, full);
             });
         return;
     }

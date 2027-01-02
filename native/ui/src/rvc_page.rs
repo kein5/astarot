@@ -655,7 +655,9 @@ impl RvcPage {
                     } else {
                         setting_row_with_focus(ui, theme, &voice_ui::MIC_UNREADY.to_string(), Some(&words), |ui| {
                             let prepare = ui.row().w_fill().justify_end().children(|ui| {
-                                ui.button(voice::PREPARE_MICROPHONE.to_string()).small().outline().disabled(locked).aria_description(&words).tooltip(&words).response()
+                                let response = ui.button(voice::PREPARE_MICROPHONE.to_string()).small().outline().disabled(locked).aria_description(&words).response();
+                                segal_cpui::tooltip(ui, theme, &response, &words);
+                                response
                             });
                             if !locked { page.tab_stop(&prepare); }
                             if prepare.clicked()
@@ -713,13 +715,12 @@ impl RvcPage {
                                                                 ui.button("")
                                                                     .w(side)
                                                                     .icon(IconName::Folder)
-                                                                    .icon_only()
                                                                     .outline()
                                                                     .disabled(pick_off)
                                                                     .aria_label([label.as_str(), words.as_str()].join(": "))
-                                                                    .tooltip(&words)
                                                                     .response()
                                                             });
+                                                            segal_cpui::tooltip(ui, theme, &pick, &words);
                                                             if !pick_off {
                                                                 page.tab_stop(&pick);
                                                             }

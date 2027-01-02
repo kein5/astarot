@@ -1531,7 +1531,6 @@ impl GraphCanvas {
                                     };
                                     let resp = ui.key(("ng-vnode", meta.id.as_str()), |ui| {
                                         let resp = ui.button(&label)
-                                            .tooltip(&aria)
                                             .small()
                                             .when(is_selected || kw_port.is_some(), |b| b.primary())
                                             .when(!is_selected && kw_port.is_none(), |b| b.outline())
@@ -1539,6 +1538,7 @@ impl GraphCanvas {
                                             .tab_stop(is_roving)
                                             .aria_label(&aria)
                                             .response();
+                                        segal_cpui::tooltip(ui, theme, &resp, &aria);
                                         if let Some(inc) = &incoming_text {
                                             ui.text(inc)
                                                 .w_fill()
@@ -2158,9 +2158,9 @@ impl GraphCanvas {
 
     /// Shows the words of the card in use. After the view commands and what else floats over the
     /// graph: what is declared later lies on top.
-    pub(super) fn show_hint(&mut self, ui: &mut Ui<'_>) {
+    pub(super) fn show_hint(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) {
         if let Some((card, words)) = self.hint.take() {
-            ui.tooltip(&card, words);
+            segal_cpui::tooltip(ui, theme, &card, words);
         }
     }
 
@@ -2539,7 +2539,7 @@ fn render_node_widget(
                 used.hovered = words.hovered();
                 used.focused = words.focused();
                 if active_wire.is_none() && !words.pressed() && (words.hovered() || words.focused()) {
-                    ui.tooltip(&words, format!("{detail}\n{label}"));
+                    segal_cpui::tooltip(ui, &theme_copy, &words, format!("{detail}\n{label}"));
                 }
             });
             if has_settings {

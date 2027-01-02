@@ -181,7 +181,11 @@ impl PanelPage {
             }
             ui.heading(page.name().to_string()).w_fill().text_size(16.).font_weight(FontWeight::SEMIBOLD).text_color(p.text);
             let label = common::CLOSE_BUTTON_LABEL.to_string();
-            let close = ui.button("").icon(IconName::Close).icon_only().ghost().aria_label(&label).tooltip(&label);
+            let (style, side) = crate::icon_square(ui, false);
+            let close = ui.with_theme(style, |ui| {
+                ui.button("").w(side).icon(IconName::Close).ghost().aria_label(&label).response()
+            });
+            segal_cpui::tooltip(ui, &self.theme, &close, &label);
             if close.clicked() {
                 self.pressed = Some(Press::Close);
             }

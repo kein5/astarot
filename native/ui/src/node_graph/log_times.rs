@@ -180,7 +180,7 @@ pub(super) fn info_mark(ui: &mut Ui<'_>, theme: &SegalTheme, side: f32, name: &s
             let color = if lit { p.theme().foreground } else { color };
             p.icon(IconName::Info, Rect::new(0., 0., side, side), color);
         });
-    ui.tooltip(&mark, hint);
+    segal_cpui::tooltip(ui, theme, &mark, hint);
 }
 
 #[cfg(test)]

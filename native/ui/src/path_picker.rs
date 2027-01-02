@@ -61,13 +61,18 @@ impl PathPicker {
 
     /// Draws the field, named `label`, and the button that picks a `kind` of path. Returns the
     /// field.
-    pub fn show(&mut self, ui: &mut Ui<'_>, stops: Option<&mut TabStops>, label: Key, pick: Key, kind: PickKind, enabled: bool) -> Response {
+    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &segal_cpui::SegalTheme, stops: Option<&mut TabStops>, label: Key, pick: Key, kind: PickKind, enabled: bool) -> Response {
         let enabled = enabled && !self.waiting;
         let gap = ui.theme().spacing * 0.5;
         let (field, button) = ui.row().w_fill().gap(gap).items_center().children(|ui| {
             let field = ui.text_input(&mut self.path).w_fill().aria_label(label.to_string()).placeholder(label.to_string()).response();
-            let button = ui.button("").icon(IconName::Folder).icon_only().ghost().disabled(!enabled)
-                .aria_label(pick.to_string()).tooltip(pick.to_string()).response();
+            let pick_words = pick.to_string();
+            let (style, side) = crate::icon_square(ui, false);
+            let button = ui.with_theme(style, |ui| {
+                ui.button("").w(side).icon(IconName::Folder).ghost().disabled(!enabled)
+                    .aria_label(&pick_words).response()
+            });
+            segal_cpui::tooltip(ui, theme, &button, &pick_words);
             (field, button)
         });
         if let Some(stops) = stops {

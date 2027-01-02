@@ -69,15 +69,17 @@ fn button(
     name: String,
     enabled: bool,
 ) -> bool {
-    let response = ui
-        .button("")
-        .icon(icon)
-        .icon_only()
-        .ghost()
-        .aria_label(&name)
-        .tooltip(&name)
-        .disabled(!enabled)
-        .response();
+    let (style, side) = crate::icon_square(ui, false);
+    let response = ui.with_theme(style, |ui| {
+        ui.button("")
+            .w(side)
+            .icon(icon)
+            .ghost()
+            .aria_label(&name)
+            .disabled(!enabled)
+            .response()
+    });
+    segal_cpui::tooltip(ui, page.theme(), &response, &name);
     if enabled {
         page.tab_stop(&response)
     }

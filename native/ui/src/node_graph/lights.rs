@@ -193,7 +193,7 @@ impl Lights {
                                 .response()
                         })
                     });
-                    ui.tooltip_with(&more_btn, more_tip).side(Side::Top);
+                    segal_cpui::tooltip(ui, theme, &more_btn, more_tip).side(Side::Top);
                     if !blocked && std::mem::take(&mut sidebar.focus_io_more) {
                         ui.focus(&more_btn);
                     }
