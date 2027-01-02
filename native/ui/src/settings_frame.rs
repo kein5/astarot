@@ -905,16 +905,6 @@ impl SettingsFrame {
         response.rect()
     }
 
-    /// The colors of the menu's rows. Over the page the menu stands on a card, whose ground is the
-    /// one the row of the page open has beside the page.
-    fn row_theme(&self, theme: &SegalTheme) -> SegalTheme {
-        let mut rows = *theme;
-        if self.menu_open {
-            rows.palette.surface = theme.palette.secondary_hover;
-        }
-        rows
-    }
-
     /// The content of the menu. `columns`: the pages of the app and those the uses choose stand
     /// side by side. Returns whether one of its controls has the keyboard.
     fn menu_items(&mut self, ui: &mut Ui<'_>, cx: &FrameContext<'_>, usage: &Usage, columns: bool) -> bool {
@@ -925,7 +915,6 @@ impl SettingsFrame {
         let tucked = usage.tucked_count(self.page);
         let open = self.page;
         let news = self.news.clone();
-        let rows = self.row_theme(theme);
         let mut open_row: Option<Response> = None;
         let mut current = self.page;
         let mut toggle_more = false;
@@ -956,12 +945,12 @@ impl SettingsFrame {
                             let row = ui.key(page.id(), |ui| {
                                 if self.menu_open {
                                     // The pop-up closes on selection.
-                                    return menu_row(ui, &rows, &mut current, *page, row);
+                                    return menu_row(ui, theme, &mut current, *page, row);
                                 }
-                                self.selection.row(ui, &rows, *page == open, |ui, moving| {
-                                    let mut colors = rows;
+                                self.selection.row(ui, theme, *page == open, |ui, moving| {
+                                    let mut colors = *theme;
                                     if moving {
-                                        colors.palette.surface = colors.palette.rail;
+                                        colors.palette.selected = colors.palette.rail;
                                     }
                                     menu_row(ui, &colors, &mut current, *page, row)
                                 })
@@ -982,7 +971,7 @@ impl SettingsFrame {
                     let icon = if self.more_pages { IconName::ChevronUp } else { IconName::ChevronDown };
                     let hint = tr!(menu_text::MORE_PAGES_HINT).to_string();
                     let row = MenuRow { icon: icon.into(), name: &words, full: &words, value: None, attention: false, action: Some(&hint) };
-                    stops.push(menu_row(ui, &rows, &mut toggle_more, true, row));
+                    stops.push(menu_row(ui, theme, &mut toggle_more, true, row));
                 }
             };
             if columns {
@@ -1035,7 +1024,7 @@ impl SettingsFrame {
         let hint = tr!(astarot_i18n::keys::cpui::first_run::SIDEBAR_HINT).to_string();
         let mut pressed = false;
         let row = MenuRow { icon: IconName::Settings.into(), name: &words, full: &words, value: None, attention: false, action: Some(&hint) };
-        let response = menu_row(ui, &self.row_theme(theme), &mut pressed, true, row);
+        let response = menu_row(ui, theme, &mut pressed, true, row);
         if pressed {
             self.open_first_run = true;
             // The list has done its part: it is closed when the setup is left.
@@ -1070,7 +1059,7 @@ impl SettingsFrame {
         let help = tr!(astarot_i18n::keys::cpui::USAGE_HELP).to_string();
         let mut pressed = false;
         let row = MenuRow { icon: IconName::Filter.into(), name: &title, full: &name, value: Some(&summary), attention: false, action: Some(&help) };
-        let response = menu_row(ui, &self.row_theme(theme), &mut pressed, true, row);
+        let response = menu_row(ui, theme, &mut pressed, true, row);
         stops.push(response);
         if pressed && usage.purposes.is_some() {
             self.usage_open = !self.usage_open;

@@ -48,7 +48,7 @@ pub(super) fn menu_row<V: PartialEq>(ui: &mut Ui<'_>, theme: &SegalTheme, curren
     let quiet = row.action.is_some() && row.value.is_none();
     // The item takes the press and the keyboard, and draws the ground and the ring: CPUI shows the
     // ground of the row that is open at half strength under the pointer.
-    let ground = Theme { muted: p.surface, radius_sm: radius, row_height: height, ..ui.theme() };
+    let ground = Theme { muted: p.selected, radius_sm: radius, row_height: height, ..ui.theme() };
     let mut cut = false;
     let response = ui.stack().w_fill().h(height).children(|ui| {
         let response = ui.with_theme(ground, |ui| {

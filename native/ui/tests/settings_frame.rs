@@ -813,6 +813,22 @@ fn the_folds_open_and_close_and_keep_their_state() {
 }
 
 #[test]
+fn the_open_settings_row_uses_the_selected_color() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut theme = SegalTheme::lilac().with_reduced_motion(true);
+    // A distinct color keeps this independent of the contrast of any particular preset.
+    theme.palette.selected = cpui::Color::hex(0x00ff00);
+    let mut stage = Stage::with(theme, 1100., 1000., false);
+    stage.wait(500);
+    let page = stage.frame().page();
+    let row = stage.rect(Role::Link, &label(page));
+    let picture = stage.target.snapshot();
+    let y = (row.y + row.h / 2.) as usize;
+    let pixel = picture.pixels[y * picture.width as usize + row.x as usize + 5];
+    assert_eq!(pixel & 0xffffff, 0x00ff00);
+}
+
+#[test]
 fn pointer_selection_does_not_flash_a_keyboard_highlight() {
     let _language = astarot_i18n::testing::use_language("ja");
     let mut stage = Stage::with(SegalTheme::lilac(), 1100., 1000., false);
@@ -828,13 +844,14 @@ fn pointer_selection_does_not_flash_a_keyboard_highlight() {
             std::fs::write(file, common::png(picture.width, picture.height, &picture.pixels)).unwrap();
         }
     };
-    // Sample the middle of the left edge, clear of icons and text. The lilac
-    // selection outline and keyboard ring are both brighter than the neutral row.
+    // Sample the middle of the left edge, clear of icons and text. Compare with the
+    // row's own fill because the lilac selection itself is brighter than the rail.
     let outlined = |stage: &Stage, rect: Rect| {
         let picture = stage.target.snapshot();
         let y = (rect.y + rect.h / 2.) as usize;
         let start = y * picture.width as usize + rect.x as usize;
-        picture.pixels[start - 3..start + 3].iter().any(|pixel| pixel & 0xff > 100)
+        let fill = picture.pixels[start + 5] & 0xff;
+        picture.pixels[start - 3..start + 3].iter().any(|pixel| pixel & 0xff > fill + 10)
     };
     shot(&stage, "release");
     stage.frames(4);
