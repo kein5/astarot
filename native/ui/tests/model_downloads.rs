@@ -1086,6 +1086,7 @@ fn short_modal_keeps_review_button_reachable_at_400x200_and_540x440_200pct() {
         theme: SegalTheme,
         urls: RecordingUrlOpener,
         panel: (f32, f32),
+        opened: bool,
     }
 
     impl App for ModalHost {
@@ -1093,46 +1094,72 @@ fn short_modal_keeps_review_button_reachable_at_400x200_and_540x440_200pct() {
             let theme = self.theme;
             let (pw, ph) = self.panel;
             let pad = theme.spacing.medium;
-            ui.column().fill().bg(theme.palette.canvas).items_center().justify_center().children(|ui| {
-                ui.column()
-                    .w(pw)
-                    .h(ph)
-                    .p(pad)
-                    .gap(theme.spacing.small)
-                    .bg(theme.palette.canvas)
-                    .children(|ui| {
-                        self.downloads.show_in_modal(
-                            ui,
-                            &theme,
-                            None,
-                            None,
-                            &self.urls,
-                            Instant::now(),
-                            &mut |_| {},
-                            None,
-                        );
-                    });
-            });
+            if !self.opened {
+                ui.open_dialog("models-test");
+                self.opened = true;
+            }
+            ui.dialog("models-test")
+                .title(text::TITLE.to_string())
+                .panel(|style| {
+                    theme
+                        .panel_background(style)
+                        .w(pw)
+                        .h(ph)
+                        .p(pad)
+                        .gap(theme.spacing.small)
+                        .bg(theme.palette.canvas)
+                        .rounded(theme.radii.group)
+                        .border(1., theme.palette.border)
+                })
+                .children(|ui| {
+                    self.downloads.show_in_modal(
+                        ui,
+                        &theme,
+                        None,
+                        None,
+                        &self.urls,
+                        Instant::now(),
+                        &mut |_| {},
+                        None,
+                    );
+                });
         }
     }
 
     let catalog = json!({
         "catalog_version": "v3",
-        "models": [{
-            "id": "tiny-asr",
-            "name": "Tiny ASR",
-            "target": "asr",
-            "total_bytes": 120_000_000u64,
-            "provider": "Example",
-            "license": "MIT",
-            "source": "https://example.invalid/tiny",
-            "licenses": ["https://example.invalid/tiny"],
-            "destination": "downloaded_models/tiny-asr/1",
-            "artifacts": [{ "filename": "tiny.gguf", "size": 120_000_000u64 }],
-            "restrictions": [],
-        }],
+        "models": [
+            {
+                "id": "tiny-asr",
+                "name": "Tiny ASR",
+                "target": "asr",
+                "total_bytes": 120_000_000u64,
+                "provider": "Example",
+                "license": "MIT",
+                "source": "https://example.invalid/tiny",
+                "licenses": ["https://example.invalid/tiny"],
+                "destination": "downloaded_models/tiny-asr/1",
+                "artifacts": [{ "filename": "tiny.gguf", "size": 120_000_000u64 }],
+                "restrictions": [],
+            },
+            {
+                "id": "tiny-tts",
+                "name": "Tiny TTS",
+                "target": "japanese",
+                "total_bytes": 80_000_000u64,
+                "provider": "Example",
+                "license": "MIT",
+                "source": "https://example.invalid/tts",
+                "licenses": ["https://example.invalid/tts"],
+                "destination": "downloaded_models/tiny-tts/1",
+                "artifacts": [{ "filename": "tts.gguf", "size": 80_000_000u64 }],
+                "restrictions": [],
+            }
+        ],
     });
     let review_label = tr!(model_catalog::REVIEW_NAMED, name = "Tiny ASR").to_string();
+    let start_label = text::START.to_string();
+    let dialog_title = text::TITLE.to_string();
 
     for (win_w, win_h, panel, scale_pct) in [
         (400.0_f32, 200.0_f32, (368.0_f32, 168.0_f32), 100i64),
@@ -1146,6 +1173,7 @@ fn short_modal_keeps_review_button_reachable_at_400x200_and_540x440_200pct() {
             theme,
             urls: RecordingUrlOpener::default(),
             panel,
+            opened: false,
         };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
@@ -1153,24 +1181,84 @@ fn short_modal_keeps_review_button_reachable_at_400x200_and_540x440_200pct() {
         for _ in 0..4 {
             let _ = ctx.frame(&mut target, &mut host);
         }
-        // Scroll the short modal container so the Review button enters the viewport.
-        ctx.input.pointer = Some((win_w * 0.5, win_h * 0.5));
-        for _ in 0..8 {
-            ctx.input.scroll = 120.0;
+
+        // Verify the real Models dialog and category bar are rendered.
+        let initial_nodes = ctx.accessibility().nodes;
+        let panel_bounds = initial_nodes
+            .iter()
+            .find_map(|(_, n)| {
+                (n.role() == Role::Dialog && n.label() == Some(dialog_title.as_str()))
+                    .then(|| n.bounds())
+                    .flatten()
+            })
+            .unwrap_or_else(|| panic!("Models dialog must be open at {win_w}x{win_h} ({scale_pct}%)"));
+        assert!(
+            initial_nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label().is_some_and(|l| l.starts_with("All"))),
+            "Category bar must be rendered inside short modal at {win_w}x{win_h} ({scale_pct}%)"
+        );
+
+        // Scroll the short modal container in steps until the Review button sits visibly inside
+        // the modal panel viewport.
+        ctx.input.pointer = Some((
+            ((panel_bounds.x0 + panel_bounds.x1) * 0.5) as f32,
+            ((panel_bounds.y0 + panel_bounds.y1) * 0.5) as f32,
+        ));
+        let find_review = |ctx: &Context| {
+            ctx.accessibility().nodes.into_iter().find_map(|(_, n)| {
+                (n.role() == Role::Button && n.label() == Some(review_label.as_str()))
+                    .then(|| n.bounds())
+                    .flatten()
+            })
+        };
+        let is_visible_in_panel = |b: cpui::accesskit::Rect| {
+            b.y1 - b.y0 >= 12.0
+                && b.x1 - b.x0 >= 12.0
+                && b.x0 >= panel_bounds.x0 - 1.0
+                && b.x1 <= panel_bounds.x1 + 1.0
+                && b.y0 >= panel_bounds.y0 - 1.0
+                && b.y1 <= panel_bounds.y1 + 1.0
+        };
+        let mut btn_bounds = find_review(&ctx)
+            .unwrap_or_else(|| panic!("Review button must be rendered at {win_w}x{win_h} ({scale_pct}%)"));
+        for _ in 0..30 {
+            if is_visible_in_panel(btn_bounds) {
+                break;
+            }
+            ctx.input.scroll = 32.0;
             let _ = ctx.frame(&mut target, &mut host);
+            ctx.input.scroll = 0.0;
+            let _ = ctx.frame(&mut target, &mut host);
+            if let Some(b) = find_review(&ctx) {
+                btn_bounds = b;
+            }
         }
-        ctx.input.scroll = 0.0;
+        assert!(
+            is_visible_in_panel(btn_bounds),
+            "Review button must lie inside the visible modal viewport at {win_w}x{win_h} ({scale_pct}%): btn={btn_bounds:?}, panel={panel_bounds:?}"
+        );
+
+        // Click the Review button and confirm the download review modal actually opens.
+        let cx = ((btn_bounds.x0 + btn_bounds.x1) * 0.5) as f32;
+        let cy = ((btn_bounds.y0 + btn_bounds.y1) * 0.5) as f32;
+        ctx.input.pointer = Some((cx, cy));
+        ctx.input.pressed = true;
+        ctx.input.down = true;
+        let _ = ctx.frame(&mut target, &mut host);
+        ctx.input.pressed = false;
+        ctx.input.down = false;
+        ctx.input.released = true;
+        let _ = ctx.frame(&mut target, &mut host);
+        ctx.input.released = false;
         let _ = ctx.frame(&mut target, &mut host);
 
-        let btn_bounds = ctx
+        let review_open = ctx
             .accessibility()
             .nodes
             .into_iter()
-            .find_map(|(_, n)| (n.role() == Role::Button && n.label() == Some(review_label.as_str())).then(|| n.bounds()).flatten())
-            .unwrap_or_else(|| panic!("Review button must be rendered at {win_w}x{win_h} ({scale_pct}%)"));
+            .any(|(_, n)| n.role() == Role::Button && n.label() == Some(start_label.as_str()));
         assert!(
-            btn_bounds.y1 > btn_bounds.y0 && btn_bounds.x1 > btn_bounds.x0,
-            "Review button must have non-zero geometry at {win_w}x{win_h} ({scale_pct}%): {btn_bounds:?}"
+            review_open,
+            "Clicking Review button in short modal must open the review modal at {win_w}x{win_h} ({scale_pct}%)"
         );
     }
 }
@@ -1257,4 +1345,255 @@ fn failed_representative_keeps_variant_picker_and_shows_non_rep_failure_reasons(
         .1;
     stage2.press(&trigger2);
     assert!(stage2.says(&expected_err), "popover must display non-rep failure reason: {:?}", stage2.names());
+}
+
+#[test]
+fn short_modal_pinned_bar_stays_stable_when_active_card_straddles_top_edge() {
+    let _language = astarot_i18n::testing::use_language("en");
+
+    struct ShortActiveHost {
+        downloads: ModelDownloads,
+        theme: SegalTheme,
+        urls: RecordingUrlOpener,
+    }
+
+    impl App for ShortActiveHost {
+        fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
+            let theme = self.theme;
+            ui.column()
+                .fill()
+                .p(8.0)
+                .bg(theme.palette.canvas)
+                .children(|ui| {
+                    self.downloads.show_in_modal(
+                        ui,
+                        &theme,
+                        None,
+                        None,
+                        &self.urls,
+                        Instant::now(),
+                        &mut |_| {},
+                        None,
+                    );
+                });
+        }
+    }
+
+    let models: Vec<_> = (0..6)
+        .map(|i| {
+            json!({
+                "id": format!("asr-{i}"),
+                "name": format!("ASR Model {i}"),
+                "target": "asr",
+                "total_bytes": 100_000_000u64,
+                "provider": "Example",
+                "license": "MIT",
+                "source": "https://example.invalid/asr",
+                "licenses": ["https://example.invalid/asr"],
+                "destination": format!("downloaded_models/asr-{i}/1"),
+                "artifacts": [{ "filename": "m.gguf", "size": 100_000_000u64 }],
+                "restrictions": [],
+            })
+        })
+        .collect();
+    let catalog = json!({ "catalog_version": "v3", "models": models });
+    let state = json!({
+        "jobs": {
+            "asr-0": {
+                "job_id": "j-0",
+                "action": "download",
+                "phase": "downloading",
+                "received_bytes": 40_000_000u64,
+                "total_bytes": 100_000_000u64,
+            }
+        }
+    });
+
+    let mut downloads = ModelDownloads::new();
+    downloads.set_for_test(&catalog, &state);
+    let theme = SegalTheme::default().with_reduced_motion(true);
+    let mut host = ShortActiveHost {
+        downloads,
+        theme,
+        urls: RecordingUrlOpener::default(),
+    };
+    let mut ctx = Context::new(theme.to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = Offscreen::new(480.0, 320.0, 1.0).unwrap();
+    for _ in 0..4 {
+        let _ = ctx.frame(&mut target, &mut host);
+    }
+
+    let pinned_title = tr!(model_catalog::scroll::PINNED_WORKING, name = "ASR Model 0").to_string();
+    let has_pinned = |ctx: &Context| {
+        ctx.accessibility().nodes.into_iter().any(|(_, n)| {
+            [n.label(), n.value(), n.description()]
+                .into_iter()
+                .flatten()
+                .any(|t| t.contains(&pinned_title))
+        })
+    };
+
+    // Sweep scroll steps across the range where the active card crosses the top edge of the
+    // short modal's scroll viewport, verifying that at every scroll stop the pinned bar stabilizes
+    // and never oscillates on subsequent frames.
+    ctx.input.pointer = Some((240.0, 220.0));
+    let mut ever_pinned = false;
+    for _ in 0..20 {
+        ctx.input.scroll = 28.0;
+        let _ = ctx.frame(&mut target, &mut host);
+        ctx.input.scroll = 0.0;
+        // Allow up to 2 settle frames after the scroll offset changes.
+        let _ = ctx.frame(&mut target, &mut host);
+        let _ = ctx.frame(&mut target, &mut host);
+        let settled = has_pinned(&ctx);
+        ever_pinned |= settled;
+        for frame in 0..5 {
+            let _ = ctx.frame(&mut target, &mut host);
+            assert_eq!(
+                has_pinned(&ctx),
+                settled,
+                "pinned active bar must not oscillate across frames (frame {frame})"
+            );
+        }
+    }
+    assert!(
+        ever_pinned,
+        "scrolling active card above the short modal viewport must pin the active-download bar"
+    );
+}
+
+#[test]
+fn grid_load_more_remains_reachable_by_tab_when_last_four_cards_are_downloaded_ocr() {
+    let _language = astarot_i18n::testing::use_language("en");
+
+    // 18 downloaded models: items 0..12 are downloaded ASR models, items 12..18 are downloaded
+    // OCR models (with zero focusable card controls), so items 13..16 sit at the tail of page 1
+    // and items 17..18 sit on page 2.
+    let mut models = Vec::new();
+    let mut downloaded = serde_json::Map::new();
+    for i in 0..18 {
+        let id = format!("dl-{i:02}");
+        let target = if i >= 12 { "ocr" } else { "asr" };
+        models.push(json!({
+            "id": id,
+            "name": format!("Downloaded Model {i:02}"),
+            "target": target,
+            "total_bytes": 100_000_000u64,
+            "provider": "Example",
+            "license": "MIT",
+            "source": "https://example.invalid/m",
+            "licenses": ["https://example.invalid/m"],
+            "destination": format!("downloaded_models/dl-{i:02}/1"),
+            "artifacts": [{ "filename": "m.bin", "size": 100_000_000u64 }],
+            "restrictions": [],
+        }));
+        downloaded.insert(format!("dl-{i:02}"), json!({ "model": "m.bin" }));
+    }
+    let catalog = json!({ "catalog_version": "v3", "models": models });
+    let state = json!({ "downloaded": Value::Object(downloaded) });
+
+    let mut stage = Stage::new(json!({}));
+    stage.app.downloads.set_for_test(&catalog, &state);
+    stage.frames(4);
+
+    // Confirm page 2 item 17 is not rendered yet, and the focusable Load More button is present.
+    assert!(!stage.says("Downloaded Model 17"), "page 2 should not be loaded initially");
+    let expected_more = tr!(model_catalog::scroll::LOADING_MORE, shown = 16, total = 18).to_string();
+    assert!(
+        stage
+            .nodes()
+            .into_iter()
+            .any(|(_, n)| n.role() == Role::Button && n.label() == Some(expected_more.as_str())),
+        "focusable Load More button must be rendered while more items remain: {:?}",
+        stage.names()
+    );
+
+    // Tab through the controls until Load More receives focus and loads items 17..18.
+    let mut loaded = false;
+    for _ in 0..64 {
+        stage.key(Key::Tab);
+        if stage.says("Downloaded Model 17") {
+            loaded = true;
+            break;
+        }
+    }
+    assert!(
+        loaded,
+        "Tabbing through the Grid must reach Load More and load item 17+ even when items 13..16 are downloaded OCR cards"
+    );
+}
+
+#[test]
+fn list_sub_rows_show_variant_warning_and_obtained_status() {
+    let _language = astarot_i18n::testing::use_language("en");
+
+    let catalog = json!({
+        "catalog_version": "v3",
+        "models": [
+            {
+                "id": "translate-f16",
+                "name": "Translate Family · F16",
+                "target": "translation",
+                "total_bytes": 1_200_000_000u64,
+                "provider": "Example",
+                "license": "MIT",
+                "source": "https://example.invalid/tr",
+                "licenses": ["https://example.invalid/tr"],
+                "destination": "downloaded_models/tr-f16/1",
+                "profile": { "name": "translate-family", "memory_bytes": 24u64 * 1024 * 1024 * 1024 },
+                "artifacts": [{ "filename": "f16.gguf", "size": 1_200_000_000u64 }],
+                "restrictions": [],
+            },
+            {
+                "id": "translate-q4",
+                "name": "Translate Family · Q4_K",
+                "target": "translation",
+                "total_bytes": 400_000_000u64,
+                "provider": "Example",
+                "license": "MIT",
+                "source": "https://example.invalid/tr",
+                "licenses": ["https://example.invalid/tr"],
+                "destination": "downloaded_models/tr-q4/1",
+                "profile": { "name": "translate-family", "memory_bytes": 24u64 * 1024 * 1024 * 1024 },
+                "artifacts": [{ "filename": "q4.gguf", "size": 400_000_000u64 }],
+                "restrictions": [],
+            }
+        ],
+    });
+    let state = json!({
+        "downloaded": {
+            "translate-q4": { "model": "q4.gguf" }
+        },
+        "hardware": {
+            "ram_bytes": 8u64 * 1024 * 1024 * 1024,
+            "vram_bytes": 0u64,
+            "gpu_name": "",
+            "cuda_available": false,
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = open_config(dir.path());
+    cfg.write(keys::CATALOG_LAYOUT, "list".to_string()).unwrap();
+    let mut stage = Stage::new(json!({}));
+    stage.app.config = Some(cfg);
+    stage.app.downloads.set_for_test(&catalog, &state);
+    stage.frames(4);
+
+    // Expand the List row ("+1") to reveal the non-representative Q4_K sub-row.
+    let expand = stage
+        .nodes()
+        .into_iter()
+        .find(|(_, n)| n.role() == Role::Button && n.label() == Some("+1"))
+        .expect("List row expand button")
+        .1;
+    stage.press(&expand);
+    stage.frames(2);
+
+    assert!(
+        stage.says(&model_catalog::badge::DOWNLOADED.to_string()),
+        "List sub-row must show Downloaded badge for obtained translation variant: {:?}",
+        stage.names()
+    );
 }

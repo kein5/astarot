@@ -2753,7 +2753,7 @@ model_catalog:
         match_others_quants: " ({{size}}) · +{{count}}"
         match_quant_only: " ({{size}})"
     scroll:
-        loading_more: "Scroll to load more ({{shown}} / {{total}} families)"
+        loading_more: "Load more ({{shown}} / {{total}} families)"
         all_shown: "Showing all {{total}} families"
         pinned_working: "Downloading: {{name}}"
         pinned_verifying: "Checking: {{name}}"

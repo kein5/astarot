@@ -2743,7 +2743,7 @@ model_catalog:
         match_others_quants: "（{{size}}）・他{{count}}件"
         match_quant_only: "（{{size}}）"
     scroll:
-        loading_more: "スクロールで続きを自動読み込み（表示 {{shown}} / {{total}} 系統）"
+        loading_more: "さらに読み込む（{{shown}} / {{total}} 系統）"
         all_shown: "全 {{total}} 系統を表示しました"
         pinned_working: "取得中：{{name}}"
         pinned_verifying: "検証中：{{name}}"

@@ -968,22 +968,54 @@ pub(crate) fn show_catalog(
     let mut card_anchors_out: Vec<(cpui::Response, bool)> = Vec::new();
 
     ui.with_theme(settings_theme(theme), |ui| {
-        let mut draw_catalog = |ui: &mut Ui<'_>| -> (bool, usize, bool) {
-            // Compute grouped families & filter counts once per frame.
-            let picks = downloads.recommendations(config);
-            let all_families = build_families(downloads, config, &picks);
-            let total_families = all_families.len();
-            let obtained_families = all_families
+        // Compute grouped families, filter counts, and active job once per frame so both the
+        // short-modal fixed progress bar and the scrollable catalog share one consistent view.
+        let picks = downloads.recommendations(config);
+        let all_families = build_families(downloads, config, &picks);
+        let total_families = all_families.len();
+        let obtained_families = all_families
+            .iter()
+            .filter(|f| {
+                f.variants
+                    .iter()
+                    .any(|m| downloads.status_of(m, config).is_obtained())
+            })
+            .count();
+        let present_categories: BTreeSet<CatalogCategory> =
+            all_families.iter().map(|f| f.category).collect();
+        let (counts, filtered) =
+            filter_families(downloads, config, &picks, all_families, &view_state);
+        let matched_all_categories = counts.get(&CatalogCategory::All).copied().unwrap_or(0);
+        let filtered_len = filtered.len();
+        let active_job_model: Option<(CatalogModel, Job)> = downloads
+            .jobs
+            .iter()
+            .find(|(_, job)| job.is_active())
+            .and_then(|(id, job)| {
+                downloads
+                    .models
+                    .iter()
+                    .find(|m| &m.id == id)
+                    .cloned()
+                    .map(|m| (m, job.clone()))
+            });
+        let loaded_limit = view_state.ensure_loaded(is_list);
+        let shown_count = filtered_len.min(loaded_limit);
+        let active_in_shown = active_job_model.as_ref().is_some_and(|(m, _)| {
+            filtered
                 .iter()
-                .filter(|f| {
-                    f.variants
-                        .iter()
-                        .any(|m| downloads.status_of(m, config).is_obtained())
-                })
-                .count();
-            let present_categories: BTreeSet<CatalogCategory> =
-                all_families.iter().map(|f| f.category).collect();
+                .take(shown_count)
+                .any(|f| f.variants.iter().any(|v| v.id == m.id))
+        });
+        let pinned_bar_shown = active_job_model.is_some()
+            && (!active_in_shown || !view_state.active_card_visible);
 
+        let mut draw_catalog = |ui: &mut Ui<'_>,
+                                outer_vp: Option<Rect>,
+                                view_state: &mut CatalogViewState,
+                                action: &mut RowAction,
+                                stops: &mut dyn FnMut(&cpui::Response)|
+         -> (bool, bool, bool) {
             // 1. Inline header toolbar (when not placed in SidebarDialog's top bar).
             if !header_in_modal_bar {
                 ui.row()
@@ -1025,13 +1057,8 @@ pub(crate) fn show_catalog(
             }
 
             // 2. Search row + quick tags + Tag filter popover.
-            let (counts, filtered) =
-                filter_families(downloads, config, &picks, all_families, &view_state);
-            let matched_all_categories = counts.get(&CatalogCategory::All).copied().unwrap_or(0);
-            let filtered_len = filtered.len();
-
             show_search_and_tags_row(
-                &mut view_state,
+                view_state,
                 ui,
                 theme,
                 narrow,
@@ -1042,12 +1069,12 @@ pub(crate) fn show_catalog(
 
             // 3. Active filter chips strip (only when category != All or any tag is selected).
             if view_state.active_filter_count() > 0 {
-                show_active_filter_strip(&mut view_state, ui, theme, stops);
+                show_active_filter_strip(view_state, ui, theme, stops);
             }
 
             // 4. Layer-1 Category bar (single horizontal row, wraps cleanly if narrow).
             show_category_bar(
-                &mut view_state,
+                view_state,
                 ui,
                 theme,
                 &present_categories,
@@ -1062,33 +1089,11 @@ pub(crate) fn show_catalog(
             downloads.bundled_proposal.show_outcome(ui, theme);
 
             // 6. Pinned active-download mini-bar if any active job is not currently visible.
-            let active_job_model: Option<(CatalogModel, Job)> = downloads
-                .jobs
-                .iter()
-                .find(|(_, job)| job.is_active())
-                .and_then(|(id, job)| {
-                    downloads
-                        .models
-                        .iter()
-                        .find(|m| &m.id == id)
-                        .cloned()
-                        .map(|m| (m, job.clone()))
-                });
-
-            let loaded_limit = view_state.ensure_loaded(is_list);
-            let shown_count = filtered_len.min(loaded_limit);
-
-            // Track whether active job was visible in the viewport on the previous frame (or outside shown slice).
-            let active_in_shown = active_job_model.as_ref().is_some_and(|(m, _)| {
-                filtered
-                    .iter()
-                    .take(shown_count)
-                    .any(|f| f.variants.iter().any(|v| v.id == m.id))
-            });
-            let pinned_bar_shown = active_job_model.is_some()
-                && (!active_in_shown || !view_state.active_card_visible);
-            if let Some((ref active_model, ref active_job)) = active_job_model
+            // In short_modal this bar is rendered outside the scroll container above draw_catalog
+            // so toggling it never shifts cards and it stays reachable while scrolling.
+            if !short_modal
                 && pinned_bar_shown
+                && let Some((ref active_model, ref active_job)) = active_job_model
             {
                 show_pinned_active_bar(
                     downloads,
@@ -1098,7 +1103,7 @@ pub(crate) fn show_catalog(
                     active_model,
                     active_job,
                     avail_w,
-                    &mut action,
+                    action,
                     stops,
                 );
             }
@@ -1127,7 +1132,7 @@ pub(crate) fn show_catalog(
             let mut reset_scroll = std::mem::take(&mut view_state.reset_scroll);
             let mut render_body = |ui: &mut Ui<'_>, viewport: Option<Rect>| {
                 if filtered.is_empty() {
-                    show_empty_state(&mut view_state, ui, theme, stops);
+                    show_empty_state(view_state, ui, theme, stops);
                     view_state.active_card_visible = false;
                     return;
                 }
@@ -1162,7 +1167,7 @@ pub(crate) fn show_catalog(
                                             max_bytes,
                                             body_w,
                                             pinned_bar_shown,
-                                            &mut action,
+                                            action,
                                             stops,
                                         )
                                     });
@@ -1207,7 +1212,7 @@ pub(crate) fn show_catalog(
                                             &picks,
                                             family,
                                             pinned_bar_shown,
-                                            &mut action,
+                                            action,
                                             stops,
                                         )
                                     });
@@ -1234,7 +1239,9 @@ pub(crate) fn show_catalog(
                     });
                 }
 
-                // Infinite scroll footer: skeletons while more remain, quiet end label when done.
+                // Infinite scroll footer: skeletons + keyboard-focusable Load More trigger while
+                // more items remain (so Tab reaches item 17+ even if the last 4 cards have no
+                // focusable controls), quiet end label when done.
                 let (_, s_resp) = ui
                     .column()
                     .w_fill()
@@ -1244,17 +1251,22 @@ pub(crate) fn show_catalog(
                         if shown_count < filtered_len {
                             show_loading_skeletons(ui, theme, is_list, cols, scale);
                             ui.row().w_fill().justify_center().children(|ui| {
-                                ui.text(
-                                    tr!(
-                                        cat::scroll::LOADING_MORE,
-                                        shown = shown_count,
-                                        total = filtered_len
-                                    )
-                                    .to_string(),
+                                let label = tr!(
+                                    cat::scroll::LOADING_MORE,
+                                    shown = shown_count,
+                                    total = filtered_len
                                 )
-                                .text_size(theme.typography.description)
-                                .text_color(theme.palette.secondary_text)
-                                .tabular_nums(true);
+                                .to_string();
+                                let more = ui
+                                    .button(&label)
+                                    .small()
+                                    .ghost()
+                                    .aria_label(&label)
+                                    .response();
+                                stops(&more);
+                                if more.focused() || more.clicked() {
+                                    focused_near_end = true;
+                                }
                             });
                         } else {
                             ui.row()
@@ -1299,43 +1311,45 @@ pub(crate) fn show_catalog(
                 }
             };
 
-            let mut outer_state = (false, filtered_len, layout_settled);
+            let mut outer_state = (false, layout_settled, false);
             if body_dedicated_scroll {
                 let mut scroll_trigger = false;
-                ui.stack().fill().children(|ui| {
-                    let ((_, inner_resp), scroll_area) = ui
-                        .scroll()
-                        .fill()
-                        .scrollbar(Scrollbar::Auto)
-                        .children_with_response(|ui| {
-                            ui.column()
-                                .w_fill()
-                                .pr(theme.spacing.small)
-                                .pb(theme.spacing.small)
-                                .children_with_response(|ui| {
-                                    let last_vp = ui.local("catalog-scroll-vp", || None::<Rect>);
-                                    render_body(ui, last_vp);
-                                })
-                        });
-                    let vp = ui.scroll_viewport(&scroll_area);
-                    ui.local_mut("catalog-scroll-vp", || None::<Rect>, |slot| *slot = vp);
-                    if std::mem::take(&mut reset_scroll) {
-                        ui.set_scroll_offset(&scroll_area, 0.0);
-                    }
-                    if layout_settled
-                        && let Some(metrics) = ui.scroll_metrics(&scroll_area)
-                    {
-                        let remaining = metrics.max_offset() - metrics.offset;
-                        if remaining <= SCROLL_TRIGGER_PX * scale {
-                            scroll_trigger = true;
+                ui.key("catalog-body-scroll", |ui| {
+                    ui.stack().fill().children(|ui| {
+                        let last_vp = ui.local("catalog-scroll-vp", || None::<Rect>);
+                        let ((_, inner_resp), scroll_area) = ui
+                            .scroll()
+                            .fill()
+                            .scrollbar(Scrollbar::Auto)
+                            .children_with_response(|ui| {
+                                ui.column()
+                                    .w_fill()
+                                    .pr(theme.spacing.small)
+                                    .pb(theme.spacing.small)
+                                    .children_with_response(|ui| {
+                                        render_body(ui, last_vp);
+                                    })
+                            });
+                        let vp = ui.scroll_viewport(&scroll_area);
+                        ui.local_mut("catalog-scroll-vp", || None::<Rect>, |slot| *slot = vp);
+                        if std::mem::take(&mut reset_scroll) {
+                            ui.set_scroll_offset(&scroll_area, 0.0);
                         }
-                    }
-                    segal_cpui::setting_surface::scroll_edges(
-                        ui,
-                        theme.palette.canvas,
-                        &scroll_area,
-                        &inner_resp,
-                    );
+                        if layout_settled
+                            && let Some(metrics) = ui.scroll_metrics(&scroll_area)
+                        {
+                            let remaining = metrics.max_offset() - metrics.offset;
+                            if remaining <= SCROLL_TRIGGER_PX * scale {
+                                scroll_trigger = true;
+                            }
+                        }
+                        segal_cpui::setting_surface::scroll_edges(
+                            ui,
+                            theme.palette.canvas,
+                            &scroll_area,
+                            &inner_resp,
+                        );
+                    });
                 });
                 view_state.last_filtered_len = filtered_len;
                 view_state.laid_out_shown = shown_count;
@@ -1343,16 +1357,18 @@ pub(crate) fn show_catalog(
                     ui.request_repaint();
                 }
             } else {
-                outer_state = (reset_scroll, filtered_len, layout_settled);
-                render_body(ui, None);
-                let (_, win_h) = ui.window_size();
-                let sentinel_near = layout_settled
-                    && sentinel_rect.h > 0.0
-                    && sentinel_rect.y <= win_h + SCROLL_TRIGGER_PX * scale;
+                render_body(ui, outer_vp);
                 view_state.last_filtered_len = filtered_len;
                 view_state.laid_out_shown = shown_count;
-                if (sentinel_near || focused_near_end) && view_state.load_more(filtered_len) {
-                    ui.request_repaint();
+                outer_state = (reset_scroll, layout_settled, focused_near_end);
+                if !short_modal {
+                    let (_, win_h) = ui.window_size();
+                    let sentinel_near = layout_settled
+                        && sentinel_rect.h > 0.0
+                        && sentinel_rect.y <= win_h + SCROLL_TRIGGER_PX * scale;
+                    if (sentinel_near || focused_near_end) && view_state.load_more(filtered_len) {
+                        ui.request_repaint();
+                    }
                 }
             }
 
@@ -1362,58 +1378,83 @@ pub(crate) fn show_catalog(
 
         if short_modal {
             // When the viewport is too short to hold sticky search/filter/category headers plus
-            // cards, scroll the entire catalog inside the modal panel so cards and Review buttons
-            // remain reachable (e.g. 400x200 at 100% or 540x440 at 200%).
-            let mut scroll_trigger = false;
-            let mut outer_filtered_len = 0usize;
-            ui.stack().fill().children(|ui| {
-                let (((outer_reset_scroll, filtered_len, outer_layout_settled), inner_resp), scroll_area) = ui
-                    .scroll()
-                    .fill()
-                    .scrollbar(Scrollbar::Auto)
-                    .children_with_response(|ui| {
-                        ui.column()
-                            .w_fill()
-                            .pr(theme.spacing.small)
-                            .pb(theme.spacing.small)
-                            .gap(theme.spacing.small)
-                            .children_with_response(draw_catalog)
-                    });
-                outer_filtered_len = filtered_len;
-                if outer_reset_scroll {
-                    ui.set_scroll_offset(&scroll_area, 0.0);
-                }
-                if outer_layout_settled
-                    && let Some(metrics) = ui.scroll_metrics(&scroll_area)
+            // cards, keep the active-download mini-bar fixed outside the scroll container and
+            // scroll the rest of the catalog so cards and Review buttons remain reachable without
+            // top-edge visibility oscillation.
+            ui.column().fill().gap(theme.spacing.small).children(|ui| {
+                if pinned_bar_shown
+                    && let Some((ref active_model, ref active_job)) = active_job_model
                 {
-                    let remaining = metrics.max_offset() - metrics.offset;
-                    if remaining <= SCROLL_TRIGGER_PX * scale {
-                        scroll_trigger = true;
-                    }
+                    show_pinned_active_bar(
+                        downloads,
+                        ui,
+                        theme,
+                        link,
+                        active_model,
+                        active_job,
+                        avail_w,
+                        &mut action,
+                        stops,
+                    );
                 }
-                segal_cpui::setting_surface::scroll_edges(
-                    ui,
-                    theme.palette.canvas,
-                    &scroll_area,
-                    &inner_resp,
-                );
+                let mut scroll_trigger = false;
+                let mut outer_focused_near_end = false;
+                ui.key("catalog-short-scroll", |ui| {
+                    ui.stack().fill().children(|ui| {
+                        let last_outer_vp = ui.local("catalog-short-scroll-vp", || None::<Rect>);
+                        let (((outer_reset_scroll, outer_layout_settled, focused_end), inner_resp), scroll_area) = ui
+                            .scroll()
+                            .fill()
+                            .scrollbar(Scrollbar::Auto)
+                            .children_with_response(|ui| {
+                                ui.column()
+                                    .w_fill()
+                                    .pr(theme.spacing.small)
+                                    .pb(theme.spacing.small)
+                                    .gap(theme.spacing.small)
+                                    .children_with_response(|ui| {
+                                        draw_catalog(ui, last_outer_vp, &mut view_state, &mut action, stops)
+                                    })
+                            });
+                        let vp = ui.scroll_viewport(&scroll_area);
+                        ui.local_mut("catalog-short-scroll-vp", || None::<Rect>, |slot| *slot = vp);
+                        outer_focused_near_end = focused_end;
+                        if outer_reset_scroll {
+                            ui.set_scroll_offset(&scroll_area, 0.0);
+                        }
+                        if outer_layout_settled
+                            && let Some(metrics) = ui.scroll_metrics(&scroll_area)
+                        {
+                            let remaining = metrics.max_offset() - metrics.offset;
+                            if remaining <= SCROLL_TRIGGER_PX * scale {
+                                scroll_trigger = true;
+                            }
+                        }
+                        segal_cpui::setting_surface::scroll_edges(
+                            ui,
+                            theme.palette.canvas,
+                            &scroll_area,
+                            &inner_resp,
+                        );
+                    });
+                });
+                if (scroll_trigger || outer_focused_near_end) && view_state.load_more(filtered_len) {
+                    ui.request_repaint();
+                }
             });
-            if scroll_trigger && view_state.load_more(outer_filtered_len) {
-                ui.request_repaint();
-            }
         } else if body_dedicated_scroll {
             ui.column()
                 .fill()
                 .gap(theme.spacing.small)
                 .children(|ui| {
-                    let _ = draw_catalog(ui);
+                    let _ = draw_catalog(ui, None, &mut view_state, &mut action, stops);
                 });
         } else {
             ui.column()
                 .w_fill()
                 .gap(theme.spacing.small)
                 .children(|ui| {
-                    let _ = draw_catalog(ui);
+                    let _ = draw_catalog(ui, None, &mut view_state, &mut action, stops);
                 });
         }
     });
@@ -2727,6 +2768,29 @@ fn show_card_actions(
     let target_busy =
         link.is_some_and(|l| l.backend().core().model_target_busy(&model.target));
     let can_apply = link.is_some_and(CoreLink::is_ready) && !busy && !target_busy;
+    let busy_reason = target_busy.then(|| error_words("model_target_busy"));
+    let show_apply_btn = |ui: &mut Ui<'_>, text: Key, primary: bool, label: &str| -> cpui::Response {
+        let tip = match &busy_reason {
+            Some(reason) => format!("{label}\n{reason}"),
+            None => label.to_owned(),
+        };
+        // Disabled widgets cannot receive pointer hover events directly; wrap so hovering a
+        // target_busy button still reveals why switching is blocked.
+        let (btn, wrap) = ui.row().children_with_response(|ui| {
+            let btn = ui.button(text.to_string()).small();
+            let btn = if primary { btn.primary() } else { btn.outline() };
+            let btn = btn.disabled(!can_apply).aria_label(label);
+            let btn = match &busy_reason {
+                Some(reason) => btn.aria_description(reason),
+                None => btn.tooltip(&tip),
+            };
+            btn.response()
+        });
+        if busy_reason.is_some() {
+            ui.tooltip(&wrap, &tip);
+        }
+        btn
+    };
     if model.target == "asr" {
         let need_mic = !matches!(status, ModelStatus::InUseMic | ModelStatus::InUseBoth);
         let need_speaker = !matches!(status, ModelStatus::InUseSpeaker | ModelStatus::InUseBoth);
@@ -2742,13 +2806,7 @@ fn show_card_actions(
                         } else {
                             cat::action::MIC_USE
                         };
-                        let btn = ui.button(text.to_string()).small();
-                        let btn = if for_speaker { btn.outline() } else { btn.primary() };
-                        let btn = btn
-                            .disabled(!can_apply)
-                            .aria_label(&label)
-                            .tooltip(&label)
-                            .response();
+                        let btn = show_apply_btn(ui, text, !for_speaker, &label);
                         if can_apply {
                             stops(&btn);
                         }
@@ -2763,13 +2821,7 @@ fn show_card_actions(
                         } else {
                             cat::action::SPEAKER_USE
                         };
-                        let btn = ui.button(text.to_string()).small();
-                        let btn = if for_speaker { btn.primary() } else { btn.outline() };
-                        let btn = btn
-                            .disabled(!can_apply)
-                            .aria_label(&label)
-                            .tooltip(&label)
-                            .response();
+                        let btn = show_apply_btn(ui, text, for_speaker, &label);
                         if can_apply {
                             stops(&btn);
                         }
@@ -2788,13 +2840,7 @@ fn show_card_actions(
     {
         let label = tr!(cat::USE_NAMED, name = &model.name).to_string();
         let btn = ui.key(("card-use", &model.id), |ui| {
-            ui.button(cat::action::USE_SHORT.to_string())
-                .small()
-                .primary()
-                .disabled(!can_apply)
-                .aria_label(&label)
-                .tooltip(&label)
-                .response()
+            show_apply_btn(ui, cat::action::USE_SHORT, true, &label)
         });
         if can_apply {
             stops(&btn);
@@ -3195,6 +3241,41 @@ fn single_package_summary(model: &CatalogModel) -> String {
     cat::slot4::SINGLE_FILE.to_string()
 }
 
+fn show_variant_badges(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    warning: Option<&Warning>,
+    status: ModelStatus,
+    scale: f32,
+) {
+    let p = theme.palette;
+    if let Some(w) = warning {
+        let tip = warning_words(w);
+        let (_, r) = ui
+            .row()
+            .bg(tint_over(p.warning_tint, p.surface))
+            .rounded_full()
+            .px(5.0 * scale)
+            .py(1.0 * scale)
+            .items_center()
+            .children_with_response(|ui| {
+                ui.icon(IconName::Warning)
+                    .size(10.5 * scale)
+                    .text_color(p.state_warning);
+            });
+        ui.tooltip(&r, &tip);
+    }
+    if status.is_in_use() {
+        ui.text(cat::badge::IN_USE.to_string())
+            .text_size(10.5 * scale)
+            .text_color(p.success);
+    } else if status.is_obtained() {
+        ui.text(cat::badge::DOWNLOADED.to_string())
+            .text_size(10.5 * scale)
+            .text_color(p.secondary_text);
+    }
+}
+
 fn variant_failure_reason(
     downloads: &ModelDownloads,
     model: &CatalogModel,
@@ -3307,31 +3388,7 @@ fn show_variants_popover(
                                     .text_size(theme.typography.description)
                                     .text_color(p.secondary_text)
                                     .tabular_nums(true);
-                                if let Some(w) = &v_warning {
-                                    let tip = warning_words(w);
-                                    let (_, r) = ui
-                                        .row()
-                                        .bg(tint_over(p.warning_tint, p.surface))
-                                        .rounded_full()
-                                        .px(5.0 * scale)
-                                        .py(1.0 * scale)
-                                        .items_center()
-                                        .children_with_response(|ui| {
-                                            ui.icon(IconName::Warning)
-                                                .size(10.5 * scale)
-                                                .text_color(p.state_warning);
-                                        });
-                                    ui.tooltip(&r, &tip);
-                                }
-                                if v_status.is_in_use() {
-                                    ui.text(cat::badge::IN_USE.to_string())
-                                        .text_size(10.5 * scale)
-                                        .text_color(p.success);
-                                } else if v_status.is_obtained() {
-                                    ui.text(cat::badge::DOWNLOADED.to_string())
-                                        .text_size(10.5 * scale)
-                                        .text_color(p.secondary_text);
-                                }
+                                show_variant_badges(ui, theme, v_warning.as_ref(), v_status, scale);
                                 ui.spacer();
                                 let mut noop = |_: &cpui::Response| {};
                                 show_card_actions(
@@ -3689,6 +3746,7 @@ fn show_list_row(
                             let v_label = variant_label(variant, &family.base_name);
                             let v_status = downloads.status_of(variant, config);
                             let v_job = downloads.job(&variant.id);
+                            let v_warning = downloads.warning_of(variant);
                             let v_files_changed = v_job.is_some_and(|j| {
                                 j.phase == "failed"
                                     && matches!(
@@ -3711,6 +3769,7 @@ fn show_list_row(
                                             .text_size(theme.typography.description)
                                             .text_color(p.secondary_text)
                                             .tabular_nums(true);
+                                        show_variant_badges(ui, theme, v_warning.as_ref(), v_status, scale);
                                         ui.spacer();
                                         show_card_actions(
                                             downloads,
