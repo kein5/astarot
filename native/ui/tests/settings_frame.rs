@@ -844,13 +844,14 @@ fn pointer_selection_does_not_flash_a_keyboard_highlight() {
             std::fs::write(file, common::png(picture.width, picture.height, &picture.pixels)).unwrap();
         }
     };
-    // Sample the middle of the left edge, clear of icons and text. The lilac
-    // selection outline and keyboard ring are both brighter than the neutral row.
+    // Sample the middle of the left edge, clear of icons and text. Compare with the
+    // row's own fill because the lilac selection itself is brighter than the rail.
     let outlined = |stage: &Stage, rect: Rect| {
         let picture = stage.target.snapshot();
         let y = (rect.y + rect.h / 2.) as usize;
         let start = y * picture.width as usize + rect.x as usize;
-        picture.pixels[start - 3..start + 3].iter().any(|pixel| pixel & 0xff > 100)
+        let fill = picture.pixels[start + 5] & 0xff;
+        picture.pixels[start - 3..start + 3].iter().any(|pixel| pixel & 0xff > fill + 10)
     };
     shot(&stage, "release");
     stage.frames(4);
