@@ -200,16 +200,16 @@ fn armed_stop_plate(ui: &mut Ui<'_>, theme: &SegalTheme, armed: &ArmedStopView) 
         .border(1., p.border)
         .children(|ui| {
             ui.row().w_fill().gap(6.).items_center().children(|ui| {
-                ui.text(&title).text_size(12.5).font_weight(FontWeight::SEMIBOLD).text_color(p.text);
+                ui.text(&title).text_size(13.).font_weight(FontWeight::SEMIBOLD).text_color(p.text);
                 if !armed.hint.is_empty() {
-                    ui.text(&armed.hint).text_size(11.5).text_color(p.text);
+                    ui.text(&armed.hint).text_size(12.).text_color(p.text);
                 }
             });
             if !armed.targets.is_empty() {
-                ui.text(&armed.targets).w_fill().text_size(11.).text_color(p.secondary_text).line_clamp(2);
+                ui.text(&armed.targets).w_fill().text_size(12.).text_color(p.secondary_text).line_clamp(2);
             }
             if let Some(notice) = &armed.file_notice {
-                ui.text(notice).w_fill().text_size(11.).text_color(p.state_warning);
+                ui.text(notice).w_fill().text_size(12.).text_color(p.state_warning);
             }
         });
 }
