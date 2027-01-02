@@ -118,7 +118,7 @@ impl ControlPanel {
                         // By its name: what comes or goes above leaves the keyboard on its button.
                         ui.key("current", |ui| card(ui, theme, |ui| {
                             if let Some(view) = cx.workflows {
-                                let rows = view.observed().rows(&view.projects.saved);
+                                let rows = view.observed().rows(&view.projects.saved, view.projects.default_deleted);
                                 if let Some(row) = rows.iter().find(|row| row.id == view.current().id) {
                                     self.workflow_row(ui, cx, view, row, true, actions);
                                 }
@@ -217,7 +217,7 @@ impl ControlPanel {
     fn others(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, view: &WorkflowsView, actions: &mut Vec<PanelAction>) {
         let theme = cx.theme;
         let current = view.current().id;
-        let rows = view.observed().rows(&view.projects.saved);
+        let rows = view.observed().rows(&view.projects.saved, view.projects.default_deleted);
         if rows.iter().all(|row| row.id == current) {
             return;
         }

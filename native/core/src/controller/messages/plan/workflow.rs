@@ -8,6 +8,7 @@ use std::{
     path::Path,
 };
 
+const DELETED_DEFAULTS: &str = "workflow-deleted-defaults.json";
 const ORDER: &str = "workflow-order.json";
 
 const RESERVED: &str = "workflow-reserved.json";
@@ -119,10 +120,37 @@ impl Core {
         write_file(&backup, previous.as_ref(), &value)
     }
 
+    /// Built-in IDs are independent of saved file IDs and display order.
+    pub fn default_workflow_deleted(&self, id: u64) -> bool {
+        let path = self.config().environment().state_dir.join(DELETED_DEFAULTS);
+        read_ids(&path).is_ok_and(|(_, ids)| ids.contains(&id))
+    }
+
     /// Keep one original document in memory. The retained order entry also reserves its id.
     pub fn delete_workflow(&self, project: &Project) -> io::Result<()> {
         let mut deleted = self.delivery.deleted.lock().unwrap();
-        if project.id == 0 || self.active_project().is_some_and(|p| p.id == project.id) {
+        if project.id == 0 {
+            // The settings still supply the startup route. Only the list entry goes away.
+            if *project != self.default_project() {
+                return Err(ErrorKind::InvalidInput.into());
+            }
+            let path = self.config().environment().state_dir.join(DELETED_DEFAULTS);
+            let (before, mut ids) = read_ids(&path)?;
+            if ids.contains(&project.id) {
+                return Err(ErrorKind::NotFound.into());
+            }
+            ids.push(project.id);
+            let data = json!({"schema": 1, "ids": ids});
+            config::retry_held_open(&path, || {
+                if self.running_workflow().is_some_and(|p| p.id == 0) {
+                    return Err(ErrorKind::InvalidInput.into());
+                }
+                config::write_project(&path, before.as_ref(), &data)
+            })?;
+            *deleted = Some((project.id, data));
+            return Ok(());
+        }
+        if self.active_project().is_some_and(|p| p.id == project.id) {
             return Err(ErrorKind::InvalidInput.into());
         }
         let (current, data) = self
@@ -148,6 +176,14 @@ impl Core {
     pub fn undo_delete_workflow(&self) -> io::Result<Project> {
         let mut deleted = self.delivery.deleted.lock().unwrap();
         let (id, data) = deleted.as_ref().ok_or(ErrorKind::NotFound)?;
+        if *id == 0 {
+            let path = self.config().environment().state_dir.join(DELETED_DEFAULTS);
+            let mut ids: Vec<u64> = serde_json::from_value(data["ids"].clone())?;
+            ids.retain(|other| other != id);
+            write_file(&path, Some(data), &json!({"schema": 1, "ids": ids}))?;
+            *deleted = None;
+            return Ok(self.default_project());
+        }
         let project = Project::decode(data).ok_or(ErrorKind::InvalidData)?;
         write_file(&self.project_path(*id), None, data)?;
         *deleted = None;
@@ -666,6 +702,41 @@ mod tests {
             c.start_workflow(draft, Some((&q, StartChoice::UseSaved)))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn deleting_the_default_survives_restart_and_leaves_new_defaults_visible() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let default = c.default_project();
+        assert!(!c.default_workflow_deleted(0));
+        c.delete_workflow(&default).unwrap();
+        assert!(c.default_workflow_deleted(0));
+        assert_eq!(c.undo_delete_workflow().unwrap(), default);
+        assert!(!c.default_workflow_deleted(0));
+        c.delete_workflow(&default).unwrap();
+        let copy = save(&c, "copy");
+        c.delete_workflow(&copy).unwrap();
+        assert_eq!(c.undo_delete_workflow().unwrap(), copy);
+        drop(c);
+
+        let reopened = core(dir.path(), Services::default());
+        assert!(reopened.default_workflow_deleted(0));
+        let available: Vec<_> = [0, 1].into_iter()
+            .filter(|&id| !reopened.default_workflow_deleted(id)).collect();
+        assert_eq!(available, [1]);
+        assert_eq!(reopened.saved_projects(), [copy]);
+        assert!(reopened.undo_delete_workflow().is_err());
+    }
+
+    #[test]
+    fn a_running_default_cannot_be_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let default = c.default_project();
+        assert!(c.activate_workflow(default.clone(), c.revoke_delivery()));
+        assert!(c.delete_workflow(&default).is_err());
+        assert!(!c.default_workflow_deleted(0));
     }
 
     #[test]

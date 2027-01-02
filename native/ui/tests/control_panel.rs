@@ -1109,6 +1109,7 @@ fn default_plan(change: impl FnOnce(&astarot_core::config::Config)) -> astarot_c
 fn workflows() -> WorkflowsView {
     WorkflowsView {
         projects: Projects {
+            default_deleted: false,
             default: default_plan(|_| ()), active: None, local_stands_in: false, saved: vec![], saving: None, file_updates: vec![], file_finished: None, share_failed: false, saving_notice: None,
             warning_ids: vec![], incomplete: false, epoch: 0, problems: vec![], file_problems: vec![], preview: None, prepared: None,
             recording: false, busy: false, stopping: false, last_stop: None, notice: None,

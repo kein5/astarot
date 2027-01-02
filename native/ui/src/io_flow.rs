@@ -351,6 +351,7 @@ fn word(list: &str, name: &str) -> String {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Projects {
     pub default: Project,
+    pub default_deleted: bool,
     pub active: Option<Project>,
     /// The applied workflow goes on with the local translator in the place of its own.
     pub local_stands_in: bool,
@@ -481,6 +482,7 @@ enum FileResult {
 /// The workflows of the core and what is under way with them.
 #[derive(Default)]
 pub struct IoFlow {
+    default_deleted: bool,
     library: Option<Vec<Project>>,
     library_read: Option<Instant>,
     preview: Option<(Project, String)>,
@@ -954,6 +956,7 @@ impl IoFlow {
             self.problems.clear();
             use astarot_i18n::keys::node_graph::sidebar;
             let (saved, broken, error) = core.workflow_library();
+            self.default_deleted = core.default_workflow_deleted(0);
             self.library = Some(saved);
             self.library_read = Some(Instant::now());
             if error.is_some() {
@@ -997,6 +1000,7 @@ impl IoFlow {
                 (action.clone(), folder.resolved().display().to_string(), self.confirmation)
             }),
             default: core.default_project(),
+            default_deleted: self.default_deleted,
             active: core.active_project(),
             local_stands_in: core.local_stands_in(),
             saved: self.library.clone().unwrap_or_default(),

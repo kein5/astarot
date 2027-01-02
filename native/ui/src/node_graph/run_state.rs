@@ -113,7 +113,7 @@ impl<'a> Observed<'a> {
     }
 
     /// Every workflow as its file has it: the default one, then the `saved` ones.
-    pub fn rows(&self, saved: &[Project]) -> Vec<WorkflowRow> {
+    pub fn rows(&self, saved: &[Project], default_deleted: bool) -> Vec<WorkflowRow> {
         let row = |project: &Project, missing| {
             let run = self.run_state(project.id, project, missing);
             WorkflowRow {
@@ -123,7 +123,9 @@ impl<'a> Observed<'a> {
                 run,
             }
         };
-        let listed = std::iter::once(self.default).chain(saved);
+        // Keep the stop switch available when the settings route starts outside the list.
+        let show_default = !default_deleted || self.running.is_some_and(|p| p.id == 0);
+        let listed = show_default.then_some(self.default).into_iter().chain(saved);
         // The one that is on keeps its row, and its switch, when its file can no longer be read.
         let lost = self.running.or(self.applied).filter(|current| listed.clone().all(|project| project.id != current.id));
         listed.map(|project| row(project, false)).chain(lost.map(|project| row(project, true))).collect()

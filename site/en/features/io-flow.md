@@ -6,6 +6,8 @@ Choose which inputs to send to the VRChat chatbox and VR subtitles. You can save
 
 ASTAROT opens on the graph. To copy the default workflow, press the **Edit a copy** icon at the upper left of the graph. To copy another one, open its menu in the list with the right mouse button or Shift+F10 and choose **Duplicate**. **New workflow** starts from a template. Turn on the cards you want, and select a card to change its details, such as the language preset on a translation. The **Save workflow** icon at the upper left of the graph leaves the current conversation running.
 
+To remove the default workflow from the list, stop it, right-click its name or press Shift+F10, and choose **Delete workflow**. Confirm the deletion. The row stays deleted after a restart or update. You can still create workflows from templates. Deleting the row leaves the startup route unchanged.
+
 ![Two inputs connected to translation and listed on the right](/screenshots/en/io-flow.webp)
 
 ### Add and connect nodes
