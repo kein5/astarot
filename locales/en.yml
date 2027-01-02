@@ -3126,10 +3126,9 @@ virtual_mic:
 # The first-run setup (#557). It opens once at start-up and from the first screen at any time.
 first_run_setup:
     title: "First-run setup"
-    # The first step (#1572): the UI language, where the app is used and what for. They are the
-    # same choices as "Used for" in the settings menu.
+    # The first step (#1572): the UI language, where the app is used and what for.
     uses:
-        lead: "Change these choices later under Used for in settings."
+        lead: "Change these choices later by reopening First-run setup."
         environment: "Where do you use ASTAROT?"
         purposes: "What will you use it for? Pick as many as you like."
         translate: "Translate speech for captions and chat"

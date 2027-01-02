@@ -670,100 +670,53 @@ fn a_section_the_host_does_not_draw_is_not_found() {
 // ---- The uses ----
 
 #[test]
-fn the_uses_choose_the_pages_of_the_menu_and_change_no_other_setting() {
+fn settings_menu_omits_usage_selector_and_shows_all_pages_regardless_of_saved_presets() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::tall();
     stage.open(PageId::Translation);
     let config = Arc::clone(&stage.app.config);
-    let uses = "Used for: VR and desktop · Everything. Choose the features the main page and this menu show";
+    // Even if legacy usage presets or environment are saved, all pages stay visible and no
+    // usage selector or "More pages" toggle appears in the settings menu.
+    config.write(keys::USAGE_PRESETS, vec!["voice_changer".to_string()]).expect("uses");
+    config.write(keys::USAGE_ENVIRONMENT, "desktop".to_string()).expect("env");
+    stage.frames(3);
     assert_eq!(stage.labels(Role::Link).len(), VISIBLE_PAGES);
-    assert!(stage.find(Role::CheckBox, "Translation").is_none(), "the lists are closed at first");
-    assert!(stage.find(Role::Button, uses).is_none(), "the name must not promise to filter the panel");
-    let uses = "Used for: VR and desktop · Everything. Choose which settings to show";
-    let others = |config: &Config| -> Vec<(String, Value)> {
-        config.values().into_iter().filter(|(key, _)| key != "USAGE_PRESETS" && key != "USAGE_ENVIRONMENT").collect()
-    };
-    let before = others(&config);
-
-    stage.click(Role::Button, uses);
-    assert!(stage.find(Role::RadioGroup, "Where").is_some());
-    assert!(stage.find(Role::Group, "What for").is_some());
-    assert_eq!(stage.labels(Role::RadioButton), ["VR", "Desktop", "VR and desktop"]);
-    assert_eq!(
-        stage.labels(Role::CheckBox),
-        ["Translation", "Silent (text and TTS)", "Voice changer (RVC)", "Captions and reading support", "Everything"]
+    assert!(
+        !stage.nodes().into_iter().any(|(_, n)| n.role() == Role::Button && n.label().is_some_and(|l| l.starts_with("Used for:"))),
+        "usage selector button must not appear in settings menu"
     );
-    // "Everything" is the only use picked: it cannot be unpicked.
-    assert!(stage.node(Role::CheckBox, "Everything").is_disabled());
+    assert!(stage.find(Role::Button, "More pages (1)").is_none(), "no pages tucked behind More pages");
+    assert!(stage.find(Role::Button, "More pages (2)").is_none(), "no pages tucked behind More pages");
 
-    // Press the words beside the checkbox. A specific use replaces "Everything".
-    let check = stage.rect(Role::CheckBox, "Voice changer (RVC)");
-    stage.press_at(check.x + check.w + 18.0, check.y + check.h / 2.0);
-    assert_eq!(config.read(keys::USAGE_PRESETS), ["voice_changer"]);
-    let pages = |stage: &Stage| -> Vec<String> { stage.labels(Role::Link) };
-    let expected = |ids: &[PageId]| -> Vec<String> {
-        menu_pages().filter(|page| *page == PageId::TalkAi || ids.contains(page)).map(label).collect()
-    };
-    use PageId::{AboutVrct, AdvancedSettings, Appearance, Device, ExperimentalFeatures, Hotkeys, Plugins, Resources, Rvc, SavedPhrases, Translation, Updater};
-    // The page open now stays in the menu, though the use does not show it. So does
-    // Experimental, which holds a feature the user turned on (the saved phrases).
-    assert_eq!(
-        pages(&stage),
-        expected(&[Translation, SavedPhrases, Rvc, Device, Appearance, Hotkeys, Updater, Resources, Plugins, ExperimentalFeatures, AboutVrct])
-    );
-    stage.click(Role::Link, &label(Rvc));
-    let without_more = expected(&[SavedPhrases, Rvc, Device, Appearance, Hotkeys, Updater, Resources, Plugins, ExperimentalFeatures, AboutVrct]);
-    assert_eq!(pages(&stage), without_more);
-    // The group's name, the devices and the voice changer are left in this group.
-    assert_eq!(stage.node(Role::Group, "Voice and reading").children().len(), 3);
-
-    // Advanced waits behind "More pages", which shows it in its group.
-    let more = "More pages (1)";
-    stage.click(Role::Button, more);
-    assert!(stage.frame().shows_more_pages());
-    assert_eq!(
-        pages(&stage),
-        expected(&[SavedPhrases, Rvc, Device, Appearance, Hotkeys, Updater, Resources, Plugins, AdvancedSettings, ExperimentalFeatures, AboutVrct])
-    );
-    stage.click(Role::Button, "Hide more pages");
-    assert_eq!(pages(&stage), without_more);
-
-    // Several uses: what any of them shows.
-    stage.click(Role::CheckBox, "Translation");
-    assert_eq!(config.read(keys::USAGE_PRESETS), ["translation", "voice_changer"]);
-    assert!(pages(&stage).contains(&label(Translation)));
-    // Where the app is used is saved too, and chooses no page of the menu.
-    let shown = pages(&stage);
-    stage.click(Role::RadioButton, "Desktop");
-    assert_eq!(config.read(keys::USAGE_ENVIRONMENT), "desktop");
-    assert_eq!(pages(&stage), shown);
-    assert!(stage.find(Role::Button, "Used for: Desktop · Translation, Voice changer (RVC). Choose which settings to show").is_some());
-
-    // "Everything" clears the specific uses and shows every available page again.
-    stage.click(Role::CheckBox, "Everything");
-    assert_eq!(config.read(keys::USAGE_PRESETS), ["all"]);
-    assert_eq!(pages(&stage).len(), VISIBLE_PAGES);
-    assert!(stage.find(Role::Button, more).is_none(), "nothing waits behind it");
-
-    // Picking a use changed what is shown and nothing else.
-    assert_eq!(others(&config), before);
+    if let Ok(dir) = std::env::var("ASTAROT_UI_SHOT_DIR") {
+        drop(_language);
+        let _ja = astarot_i18n::testing::use_language("ja");
+        let ja_stage = Stage::tall();
+        let pic = ja_stage.target.snapshot();
+        let mut rgb = Vec::with_capacity((pic.width * pic.height * 3) as usize);
+        for &px in &pic.pixels {
+            rgb.extend([(px >> 16) as u8, (px >> 8) as u8, px as u8]);
+        }
+        image::RgbImage::from_raw(pic.width, pic.height, rgb)
+            .expect("rgb")
+            .save(Path::new(&dir).join("settings-no-usecase-after.png"))
+            .expect("save png");
+    }
 }
 
 #[test]
-fn a_page_with_a_setting_the_user_changed_stays_in_the_menu() {
+fn experimental_pages_stay_gated_by_their_feature_flags_without_usage_filtering() {
     let _language = astarot_i18n::testing::use_language("en");
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_config(dir.path());
     config.write(keys::USAGE_PRESETS, vec!["voice_changer".to_string()]).expect("uses");
-    config.write(keys::OSC_PORT, 9100).expect("port");
     let target = Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
     let mut stage = Stage::on(target, SegalTheme::lilac().with_reduced_motion(true), config, dir, false);
     let pages = stage.labels(Role::Link);
-    // VRChat's port was changed on Advanced: the page stays, and one page waits behind "More pages".
+    // All standard pages including Advanced and Experimental stay visible without usage filtering.
     assert!(pages.contains(&label(PageId::AdvancedSettings)), "{pages:?}");
-    assert!(!pages.contains(&label(PageId::ExperimentalFeatures)));
-    assert!(stage.find(Role::Button, "More pages (1)").is_some());
-    // The saved phrases' page exists only while their feature is on.
+    assert!(pages.contains(&label(PageId::ExperimentalFeatures)), "{pages:?}");
+    // The saved phrases' page still exists only while its experimental feature is on.
     assert!(!pages.contains(&label(PageId::SavedPhrases)));
     stage.app.frame.open_page(PageId::SavedPhrases);
     stage.frames(3);
@@ -925,7 +878,6 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
         round.push(at);
     }
     let names: Vec<&str> = round.iter().map(|(_, name)| name.as_str()).collect();
-    let uses = "Used for: VR and desktop · Voice changer (RVC). Choose which settings to show";
     let expected = vec![
         "Search settings",
         "Appearance",
@@ -933,18 +885,19 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
         "Updater",
         "Resources",
         "Plugins",
-        // An experimental feature is on, so its page stays in the menu.
+        "Advanced",
         "Experimental",
         "About ASTAROT",
-        // The uses choose the pages under them.
-        uses,
-        // The page open now, though the use picked does not show it.
         "Translation",
+        "Speech recognition (ASR)",
+        "VRChat",
+        "Captions and VR",
         "Talk AI",
         "Saved phrases",
         "Device",
+        "Text to speech (TTS)",
         "Voice changer (RVC)",
-        "More pages (1)",
+        "Chat reading (OCR)",
         "First-run setup",
         "Translation", // The page heading’s save hint.
         FIELD,
@@ -952,7 +905,7 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
     ];
     assert_eq!(
         names, expected,
-        "the search, the menu (every page, though the menu scrolls) with the uses in it, then the page and its fold"
+        "the search, every menu page without usage filtering, First-run setup, then the page and its fold"
     );
     assert_eq!(round[0].0, Role::TextInput);
     assert_eq!(round[1].0, Role::Link);
@@ -966,7 +919,7 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
     stage.shift_tab();
     assert!(stage.is_focused(Role::Button, "First-run setup"), "{:?}", stage.focused());
     stage.shift_tab();
-    assert!(stage.is_focused(Role::Button, "More pages (1)"), "{:?}", stage.focused());
+    assert!(stage.is_focused(Role::Link, "Chat reading (OCR)"), "{:?}", stage.focused());
     stage.tab_to(Role::Link, "About ASTAROT");
     // Tab only moves the keyboard: the page open stays, and Enter opens the page focused.
     assert_eq!(stage.frame().page(), PageId::Translation);
@@ -1291,7 +1244,7 @@ fn long_japanese_names_stay_on_one_line_inside_the_menu() {
     for percent in [100, 200] {
         let theme = SegalTheme::lilac().with_ui_scaling(percent).with_reduced_motion(true);
         let scale = percent as f32 / 100.0;
-        let mut stage = Stage::with(theme, 1000.0 * scale, 1500.0 * scale, false);
+        let stage = Stage::with(theme, 1000.0 * scale, 1500.0 * scale, false);
         let menu = stage.frame().layout().menu;
         let first = stage.rect(Role::Link, &label(PageId::Translation));
         assert!(first.h > 0.);
@@ -1301,16 +1254,6 @@ fn long_japanese_names_stay_on_one_line_inside_the_menu() {
             assert_eq!(row.h, first.h, "{percent}%: {} is one line", label(page));
             assert!(row.x + row.w <= menu.x + menu.w + 0.5, "{percent}%: {row:?} in {menu:?}");
         }
-        // The uses' button names several long uses and still fits the rail.
-        stage.app.config.write(keys::USAGE_PRESETS, vec!["nonverbal".into(), "voice_changer".into(), "accessibility".into()]).expect("uses");
-        stage.frames(3);
-        let button = stage
-            .nodes()
-            .into_iter()
-            .find(|(_, n)| n.role() == Role::Button && n.label().is_some_and(|name| name.starts_with("用途：")))
-            .map(|(_, n)| rect_of(&n))
-            .expect("the uses' button");
-        assert!(button.x + button.w <= menu.x + menu.w + 0.5, "{percent}%: {button:?} in {menu:?}");
     }
 }
 
@@ -1878,28 +1821,17 @@ fn resting_the_pointer_over_a_result_does_not_pull_keyboard_selection_back() {
 }
 
 #[test]
-fn narrow_short_window_can_still_open_and_change_the_uses() {
+fn narrow_short_window_opens_menu_without_usage_selector() {
     let _language = astarot_i18n::testing::use_language("en");
     let theme = SegalTheme::lilac().with_reduced_motion(true);
     // Narrow and inside the host's scroll area, as in the smallest window.
     let mut stage = Stage::with(theme, 400.0, 300.0, true);
     stage.click(Role::Button, "Settings pages");
-    let uses = "Used for: VR and desktop · Everything. Choose which settings to show";
-    // Its button is under the pages of the app: the keyboard brings it into view.
-    stage.tab_to(Role::Button, uses);
-    stage.click(Role::Button, uses);
-    assert!(stage.find(Role::RadioGroup, "Where").is_some(), "uses radio group opens");
-    let (_, height) = stage.window();
-    let first = stage.rect(Role::RadioButton, "VR");
-    assert!(first.y >= 0.0 && first.y + first.h <= height, "the lists come into view: {first:?}");
-    assert!(stage.find(Role::Group, "What for").is_some(), "uses purpose group opens");
-    stage.click(Role::RadioButton, "Desktop");
-    assert_eq!(stage.app.config.read(keys::USAGE_ENVIRONMENT), "desktop");
-    // Clicking the uses button again closes the panel (its label now names Desktop).
-    let uses = "Used for: Desktop · Everything. Choose which settings to show";
-    stage.tab_to(Role::Button, uses);
-    stage.click(Role::Button, uses);
-    assert!(stage.find(Role::RadioGroup, "Where").is_none());
+    assert_eq!(stage.labels(Role::Link).len(), VISIBLE_PAGES);
+    assert!(
+        !stage.nodes().into_iter().any(|(_, n)| n.role() == Role::Button && n.label().is_some_and(|l| l.starts_with("Used for:"))),
+        "usage selector must not appear in narrow menu"
+    );
 }
 
 #[test]
@@ -1958,7 +1890,7 @@ fn enter_does_not_open_another_setting_when_the_selected_result_disappears() {
 }
 
 #[test]
-fn changing_usage_environment_refreshes_the_developer_settings_list() {
+fn developer_settings_list_reads_legacy_usage_environment_value() {
     let _language = astarot_i18n::testing::use_language("en");
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_config(dir.path());
@@ -1974,32 +1906,6 @@ fn changing_usage_environment_refreshes_the_developer_settings_list() {
         let _ = ctx.frame(&mut target, &mut app);
     }
     assert_eq!(app.config_row_display("USAGE_ENVIRONMENT"), Some("USAGE_ENVIRONMENT = \"both\""));
-    let click = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, role: Role, label: &str| {
-        let r = ctx
-            .accessibility()
-            .nodes
-            .into_iter()
-            .find(|(_, n)| n.role() == role && n.label() == Some(label))
-            .map(|(_, n)| rect_of(&n))
-            .unwrap_or_else(|| panic!("no {role:?} named {label}"));
-        ctx.input.pointer = Some((r.x + r.w / 2.0, r.y + r.h / 2.0));
-        let _ = ctx.frame(target, app);
-        (ctx.input.pressed, ctx.input.down) = (true, true);
-        let _ = ctx.frame(target, app);
-        (ctx.input.pressed, ctx.input.released, ctx.input.down) = (false, true, false);
-        let _ = ctx.frame(target, app);
-        ctx.input.released = false;
-        ctx.input.pointer = None;
-        for _ in 0..3 {
-            let _ = ctx.frame(target, app);
-        }
-    };
-    let uses = "Used for: VR and desktop · Everything. Choose which settings to show";
-    click(&mut ctx, &mut target, &mut app, Role::Button, "Settings pages");
-    click(&mut ctx, &mut target, &mut app, Role::Button, uses);
-    click(&mut ctx, &mut target, &mut app, Role::RadioButton, "Desktop");
-    assert_eq!(config.read(keys::USAGE_ENVIRONMENT), "desktop");
-    assert_eq!(app.config_row_display("USAGE_ENVIRONMENT"), Some("USAGE_ENVIRONMENT = \"desktop\""));
     config.close();
 }
 
