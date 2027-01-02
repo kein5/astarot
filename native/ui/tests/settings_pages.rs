@@ -3197,3 +3197,39 @@ fn clicking_trailing_switch_label_toggles_once() {
     assert!(host.on, "clicking the label must toggle the switch on");
     assert_eq!(host.changes, 1, "clicking the label must toggle exactly once");
 }
+
+#[test]
+fn info_icons_stay_adjacent_to_page_headings_and_preview_title() {
+    let _language = astarot_i18n::testing::use_language("en");
+
+    // 1. Page heading info icons on Translation and Transcription stay right beside the title.
+    for page in [PageId::Translation, PageId::Transcription] {
+        let stage = Stage::on(page);
+        let label = page.label().to_string();
+        let heading = stage.node(Role::Heading, &label).bounds().expect("heading bounds");
+        let info = stage.node(Role::Button, &label).bounds().expect("info icon bounds");
+        let gap = info.x0 - heading.x1;
+        assert!(
+            (-1.0..=24.0).contains(&gap) && (info.y0 - heading.y0).abs() <= 20.0,
+            "{label}: info icon must sit beside heading (heading={heading:?}, info={info:?}, gap={gap})"
+        );
+    }
+
+    // 2. VRChat message format Preview legend toggle sits beside the Preview label.
+    let mut stage = Stage::on(PageId::Vrchat);
+    stage.open_more();
+    let preview_title = astarot_i18n::keys::config_page::others::message_format_common::example_view::TITLE.to_string();
+    let preview_legend = astarot_i18n::keys::config_page::others::message_format_common::example_view::LEGEND.to_string();
+    let tree = stage.ctx.accessibility();
+    let title = tree
+        .nodes
+        .iter()
+        .find_map(|(_, n)| (n.role() == Role::Label && n.value() == Some(preview_title.as_str())).then(|| n.bounds()).flatten())
+        .expect("Preview label bounds");
+    let toggle = stage.node(Role::Button, &preview_legend).bounds().expect("Preview legend toggle bounds");
+    let gap = toggle.x0 - title.x1;
+    assert!(
+        (-1.0..=24.0).contains(&gap) && (toggle.y0 - title.y0).abs() <= 20.0,
+        "Preview legend toggle must sit beside Preview title (title={title:?}, toggle={toggle:?}, gap={gap})"
+    );
+}

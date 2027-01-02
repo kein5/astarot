@@ -449,13 +449,12 @@ impl FormatEditor {
                     .bg(theme.palette.rail)
                     .rounded(theme.radii.control)
                     .children(|ui| {
-                        // Stage header: Preview title on the left, color+word legend on the right.
+                        // Stage header: Preview title with adjacent color+word legend toggle.
                         ui.row()
                             .w_fill()
                             .flex_wrap()
-                            .gap(theme.spacing.small)
+                            .gap(theme.spacing.xsmall + 2.0)
                             .items_center()
-                            .justify_between()
                             .children(|ui| {
                                 ui.text(tr!(format_text::example_view::TITLE))
                                     .text_size(small)
