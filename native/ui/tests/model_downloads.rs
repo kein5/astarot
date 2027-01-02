@@ -942,3 +942,37 @@ fn a_language_match_on_cpu_shows_the_warning_before_the_reason_without_a_recomme
     }).unwrap_or_else(|| panic!("missing {words}: {:?}", stage.names()));
     assert!(top("May be too heavy") < top("Suggested for your language"));
 }
+
+#[test]
+fn review_keeps_legal_terms_visible_and_moves_technical_details_into_breakdown() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::new(json!({}));
+    let rows = json!({
+        "catalog_version": "v3",
+        "models": [{
+            "id": "irodori_v5_mf",
+            "name": "Irodori-TTS v5 MF",
+            "target": "tts",
+            "total_bytes": 1_200_000_000u64,
+            "provider": "Aratako",
+            "license": "MIT",
+            "source": "https://huggingface.co/example/irodori-v5-mf",
+            "licenses": ["https://huggingface.co/example/irodori-v5-mf"],
+            "destination": "downloaded_models/irodori_v5_mf/1",
+            "notice": "irodori_v5_mf",
+            "artifacts": [{ "filename": "irodori-v5-mf.gguf", "size": 1_200_000_000u64 }],
+            "restrictions": [],
+        }],
+    });
+    stage.app.downloads.set_for_test(&rows, &json!({}));
+    stage.frames(3);
+    let open = tr!(model_catalog::REVIEW_NAMED, name = "Irodori-TTS v5 MF").to_string();
+    stage.click(Role::Button, &open);
+    // Layer 2: prohibitions and memory limits remain visible before opening Breakdown.
+    assert!(stage.says("無断の声の模倣"), "{:?}", stage.names());
+    assert!(stage.says("GPUメモリを約3 GiB"), "{:?}", stage.names());
+    // Layer 3: CER figures and speech.cpp version notes stay inside the Breakdown fold.
+    assert!(!stage.says("CER 2.9"), "CER benchmark should stay folded until Breakdown opens");
+    stage.click(Role::Button, &text::BREAKDOWN.to_string());
+    assert!(stage.says("CER 2.9"), "CER benchmark appears once Breakdown is opened: {:?}", stage.names());
+}

@@ -73,20 +73,27 @@ impl Diagnostics {
         if self.saving.is_some() {
             ui.request_repaint_after(std::time::Duration::from_millis(100));
         }
-        segal_cpui::view!(ui, theme, {
-            <setting_group title={&text::DIAGNOSTIC_TITLE.to_string()}>
+        let desc = tr!(text::DIAGNOSTIC_DESC).to_string();
+        segal_cpui::setting_group_with_hint(ui, theme, &text::DIAGNOSTIC_TITLE.to_string(), Some(&desc), |ui| {
+            segal_cpui::view!(ui, theme, {
                 <col class="w-full gap-sm">
-                    <text>{tr!(text::DIAGNOSTIC_DESC)}</text>
                     {
-                        if !busy {
-                            let label = if self.report.is_some() { text::DIAGNOSTIC_REFRESH } else { text::DIAGNOSTIC_SHOW };
-                            let button = ui.button(label.to_string()).small().outline().response();
-                            page.tab_stop(&button);
-                            if button.clicked() {
-                                self.report = Some(preview(link.backend().core().log(), version));
-                                self.notice = None;
-                            }
-                        }
+                        segal_cpui::view!(ui, theme, {
+                            <row class="w-full items-center justify-between gap-sm">
+                                <text class="w-full text-description text-secondary">{tr!(text::DIAGNOSTIC_LOCAL_NOTE)}</text>
+                                {
+                                    if !busy {
+                                        let label = if self.report.is_some() { text::DIAGNOSTIC_REFRESH } else { text::DIAGNOSTIC_SHOW };
+                                        let button = ui.button(label.to_string()).small().outline().response();
+                                        page.tab_stop(&button);
+                                        if button.clicked() {
+                                            self.report = Some(preview(link.backend().core().log(), version));
+                                            self.notice = None;
+                                        }
+                                    }
+                                }
+                            </row>
+                        });
                         if let Some(report) = &self.report {
                             ui.text(report.as_str()).w_fill().mono().selectable();
                             if !busy {
@@ -115,7 +122,7 @@ impl Diagnostics {
                         }
                     }
                 </col>
-            </setting_group>
+            });
         });
     }
 }

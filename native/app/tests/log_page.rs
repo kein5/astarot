@@ -470,8 +470,8 @@ fn the_times_of_a_message_are_drawn_on_one_axis_and_grow_with_speech_that_starts
     assert!(((synthesis.0 - translation.0) / now_per_ms - 500.).abs() < 6., "it began 500 ms after the translation: {translation:?}, {synthesis:?}");
     assert!(((synthesis.1 - synthesis.0) / now_per_ms - 300.).abs() < 6.);
     let hint = stage.node(Role::Button, &words::TIME_HINT.to_string());
-    let hint: Vec<_> = hint.description().unwrap().lines().map(str::to_owned).collect();
-    assert_eq!(hint, [io_flow::origin::SEND, words::TIME_READ, words::TIME_GUIDE].map(|key| key.to_string()));
+    let expected = [io_flow::origin::SEND, words::TIME_READ, words::TIME_GUIDE].map(|key| key.to_string()).join("\n");
+    assert_eq!(hint.description().unwrap(), expected);
     shot(&stage, "log-times.png");
 }
 

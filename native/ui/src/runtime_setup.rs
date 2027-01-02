@@ -544,9 +544,6 @@ impl RuntimeSetup {
                     segal_cpui::view!(ui, theme, {
                         <text class="font-semibold">{tr!(text::TITLE, name = &runtime.name)}</text>
                     });
-                    if let Some(notice) = words_for("notice", &runtime.notice).filter(|_| !runtime.notice.is_empty()) {
-                        ui.text(notice.to_string()).w_fill().text_size(small);
-                    }
                 }
                 let wide = ui.available_width() >= 400. * theme.ui_scaling_percent as f32 / 100.;
                 let strip = if wide { ui.row().items_stretch() } else { ui.column() };
@@ -569,6 +566,20 @@ impl RuntimeSetup {
                     metric(ui, IconName::Save, text::REVIEW_SPACE, tr!(text::REVIEW_ABOUT, size = file_size(runtime.disk_bytes)).to_string());
                     if directml { metric(ui, IconName::Cpu, text::REVIEW_PLATFORM, text::REVIEW_WINDOWS.to_string()); }
                 });
+                if !directml
+                    && let Some(notice) = words_for("notice", &runtime.notice).filter(|_| !runtime.notice.is_empty())
+                {
+                    ui.column()
+                        .w_fill()
+                        .gap(4)
+                        .p(gap)
+                        .bg(p.surface)
+                        .rounded(theme.radii.control)
+                        .border(1., p.border)
+                        .children(|ui| {
+                            ui.text(notice.to_string()).w_fill().text_size(small);
+                        });
+                }
                 ui.column().w_fill().gap(4).p(gap).bg(p.surface).rounded(theme.radii.control).children(|ui| {
                     if directml {
                         ui.flow().w_fill().items_center().gap(4).children(|ui| {

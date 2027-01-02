@@ -1574,12 +1574,6 @@ fn show_plugin_download_consent_body(
                 format!("{} {}", offer.plugin_id, offer.version),
                 tr!(ng::stage2::PLUGIN_CONSENT_CATALOG_HOST, host = offer.catalog_host.as_str()).to_string(),
                 tr!(ng::stage2::PLUGIN_CONSENT_PACKAGE_HOST, host = offer.package_host.as_str()).to_string(),
-                tr!(
-                    ng::stage2::PLUGIN_CONSENT_SIZE_LABEL,
-                    archive = offer.archive_bytes,
-                    unpacked = offer.unpacked_bytes
-                )
-                .to_string(),
             ];
             if !offer.publisher.is_empty() {
                 lines.insert(1, offer.publisher.clone());
@@ -1715,13 +1709,26 @@ fn show_plugin_download_consent_body(
                             <text class="font-mono select-text w-full text-description">{hash}</text>
                         });
                     }
-                    for (i, label) in items.iter().enumerate() {
-                        ui.key(("ng-download-consent-check", i), |ui| {
-                            let resp = crate::first_run::wrapped_checkbox(ui, theme, &mut checks[i], label, false);
-                            if let Some(stops) = stops.as_deref_mut() {
-                                stops.add(&resp);
-                            }
+                    let groups: [(&str, std::ops::Range<usize>); 3] = [
+                        (&ng::stage2::PLUGIN_CONSENT_GROUP_DATA.to_string(), 0..2),
+                        (&ng::stage2::PLUGIN_CONSENT_GROUP_SCOPE.to_string(), 2..5),
+                        (&ng::stage2::PLUGIN_CONSENT_GROUP_EXTERNAL.to_string(), 5..items.len()),
+                    ];
+                    for (heading, range) in groups {
+                        if range.is_empty() {
+                            continue;
+                        }
+                        segal_cpui::view!(ui, theme, {
+                            <text class="w-full text-description font-semibold text-secondary">{heading}</text>
                         });
+                        for i in range {
+                            ui.key(("ng-download-consent-check", i), |ui| {
+                                let resp = crate::first_run::wrapped_checkbox(ui, theme, &mut checks[i], &items[i], false);
+                                if let Some(stops) = stops.as_deref_mut() {
+                                    stops.add(&resp);
+                                }
+                            });
+                        }
                     }
                 });
 

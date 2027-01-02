@@ -2729,16 +2729,28 @@ impl ModelDownloads {
                                 }
                             });
                         }
-                        if let Some(notice) = Key::find(&format!("model_downloads.notice_{}", model.notice)).filter(|key| key.variables().is_empty()) {
-                            segal_cpui::view!(ui, theme, {
-                                <text class="text-description">{notice.to_string()}</text>
-                            });
-                        }
+                        let notice_key = Key::find(&format!("model_downloads.notice_{}", model.notice)).filter(|key| key.variables().is_empty());
                         let connection =
                             if model.target == "voicevox" { text::CONNECTION_NOTICE_VOICEVOX } else { text::CONNECTION_NOTICE };
-                        segal_cpui::view!(ui, theme, {
-                            <text class="text-description">{connection.to_string()}</text>
-                        });
+                        // Layer 2: required legal/usage constraints and network notice in a
+                        // bordered surface card (no left bar) so key terms stay scannable.
+                        ui.column()
+                            .w_fill()
+                            .p(theme.spacing.small)
+                            .gap(theme.spacing.xsmall)
+                            .bg(theme.palette.surface)
+                            .rounded(theme.radii.control)
+                            .border(1.0, theme.palette.border)
+                            .children(|ui| {
+                                if let Some(notice) = notice_key {
+                                    segal_cpui::view!(ui, theme, {
+                                        <text class="w-full text-description">{notice.to_string()}</text>
+                                    });
+                                }
+                                segal_cpui::view!(ui, theme, {
+                                    <text class="w-full text-description text-secondary">{connection.to_string()}</text>
+                                });
+                            });
 
                         let breakdown = tr!(text::BREAKDOWN).to_string();
                         let listed: Vec<&CatalogModel> = std::iter::once(&model).chain(companion.as_ref()).collect();
@@ -2750,6 +2762,12 @@ impl ModelDownloads {
                                             if companion.is_some() {
                                                 segal_cpui::view!(ui, theme, {
                                                     <text class="font-semibold text-description">{&entry.name}</text>
+                                                });
+                                            }
+                                            if let Some(tech) = Key::find(&format!("model_downloads.tech_{}", entry.notice)).filter(|key| key.variables().is_empty()) {
+                                                segal_cpui::view!(ui, theme, {
+                                                    <text class="font-semibold text-description">{tr!(text::TECH_DETAILS)}</text>
+                                                    <text class="w-full text-description">{tech.to_string()}</text>
                                                 });
                                             }
                                             if !entry.provider.is_empty() {
