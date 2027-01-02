@@ -651,6 +651,7 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
 
     // 3. Pointer wiring + magnetic snap: drag from asr.mic output to glossary input (slightly offset to prove snapping).
     let base_projects = Projects {
+        default_deleted: false,
         default: run.realtime.backend().core().default_project(),
         active: None,
         local_stands_in: false,
@@ -1345,6 +1346,7 @@ fn measure_50_node_80_edge_pan_zoom_wiring_animation_and_audio_jitter() {
     let default = run.realtime.backend().core().default_project();
     let big = synthetic_50_node_80_edge_project(&default);
     let projects = Projects {
+        default_deleted: false,
         default: big.clone(),
         active: Some(big.clone()),
         local_stands_in: false,
@@ -1798,6 +1800,7 @@ fn sidebar_host(run: &TestRealtime) -> LargeGraphHost {
         })
         .collect();
     let projects = Projects {
+        default_deleted: false,
         default,
         active: None,
         local_stands_in: false,
@@ -3560,6 +3563,60 @@ fn asks_to_switch(ctx: &Context, before: &str, after: &str) -> bool {
     let pair = |key: astarot_i18n::Key, name: &str| labels.windows(2).any(|w| w == [key.to_string().as_str(), name]);
     tree.nodes.iter().any(|(_, n)| n.role() == Role::Dialog && n.label() == Some(&title))
         && pair(flow_text::SWITCH_STOP, before) && pair(flow_text::SWITCH_START, after)
+}
+
+#[test]
+fn delete_default_workflow_from_its_menu_then_reorder_and_undo() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core();
+    let [a, b] = ["字幕A", "字幕B"].map(|name| core.save_project(core.default_project().duplicate(name.into())).unwrap());
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    macro_rules! press {
+        ($key:expr) => {{
+            ctx.input.push_key($key);
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+        }};
+    }
+    fn focus(label: &str, ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp) {
+        for _ in 0..70 {
+            if focused_label(ctx).contains(label) { return; }
+            ctx.input.push_key(Key::Tab);
+            step_frames(ctx, target, app, 4);
+        }
+        panic!("could not focus {label}");
+    }
+
+    focus("1 / 3", &mut ctx, &mut target, &mut app);
+    ctx.input.shift = true;
+    press!(Key::F10);
+    ctx.input.shift = false;
+    press!(Key::Up);
+    press!(Key::Enter);
+    let default_name = ng::sidebar::DEFAULT_NAME.to_string();
+    let question = astarot_i18n::tr!(ng::sidebar::DELETE_QUESTION, name = &default_name).to_string();
+    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Dialog && n.label() == Some(&question)));
+    assert!(!core.default_workflow_deleted(0));
+    focus(&ng::sidebar::REMOVE.to_string(), &mut ctx, &mut target, &mut app);
+    press!(Key::Enter);
+    assert!(core.default_workflow_deleted(0));
+    assert_eq!(app.node_graph().current_plan_id(), a.id);
+    assert!(core.active_project().is_none());
+    focus("1 / 2  字幕A", &mut ctx, &mut target, &mut app);
+    press!(Key::Space);
+    press!(Key::Down);
+    press!(Key::Enter);
+    assert_eq!(core.saved_projects(), [b.clone(), a.clone()]);
+    focus(&ng::sidebar::UNDO_DELETE.to_string(), &mut ctx, &mut target, &mut app);
+    press!(Key::Enter);
+    assert!(!core.default_workflow_deleted(0));
+    focus("1 / 3", &mut ctx, &mut target, &mut app);
+    assert!(focused_label(&ctx).contains(&default_name));
+    run.shutdown();
 }
 
 #[test]

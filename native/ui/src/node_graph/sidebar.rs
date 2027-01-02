@@ -317,7 +317,7 @@ impl NodeGraphViewState {
     pub(crate) fn measure_sidebar(&mut self, ui: &mut Ui<'_>, projects: &Projects) {
         let first = words::DEFAULT_NAME.to_string();
         let open = self.session.as_ref().map(|open| open.project.name.as_str()).filter(|_| self.current_plan_id() != 0);
-        self.sidebar.width.measure(ui, projects.saved.iter().map(|project| project.name.as_str()).chain([first.as_str()]).chain(open));
+        self.sidebar.width.measure(ui, projects.saved.iter().map(|project| project.name.as_str()).chain((!projects.default_deleted).then_some(first.as_str())).chain(open));
     }
 
     /// Whether the sidebar is a rail of icons in a window this large: folded by the user, or
@@ -824,7 +824,10 @@ impl NodeGraphViewState {
     /// What the row of each workflow says, in the order of the list.
     fn row_states(&self, cx: &NodeGraphContext<'_>) -> Vec<RowState> {
         let projects = cx.projects;
-        let mut rows = vec![(0, &projects.default)];
+        let mut rows = Vec::new();
+        if !projects.default_deleted {
+            rows.push((0, &projects.default));
+        }
         rows.extend(projects.saved.iter().map(|p| (p.id, p)));
         // The open workflow keeps its row while no file holds it.
         let open = self.session.as_ref();
@@ -880,7 +883,7 @@ impl NodeGraphViewState {
         let duplicate = ng::DUPLICATE_PLAN.to_string();
         let export = ng::share::EXPORT_ITEM.to_string();
         let delete = words::REMOVE.to_string();
-        // The default has the second and the third, and one without a file the first two.
+        // The default skips rename. Unsaved workflows offer only rename and duplicate.
         let commands = [
             ItemCommand {
                 action: Command::Rename,
@@ -924,7 +927,7 @@ impl NodeGraphViewState {
                     None
                 },
                 commands: &commands[if row.id == 0 {
-                    1..3
+                    1..4
                 } else if is_unsaved_plan_id(row.id) || row.missing {
                     0..2
                 } else {
@@ -977,9 +980,10 @@ impl NodeGraphViewState {
                 && beside
                 && self.sidebar.tools.narrows()
             {
-                let saved: Vec<_> = projects.saved.iter().map(|p| p.id).collect();
+                let listed: Vec<_> = (!projects.default_deleted).then_some(0).into_iter()
+                    .chain(projects.saved.iter().map(|p| p.id)).collect();
                 let shown: Vec<_> = data.iter().map(|row| row.id).collect();
-                *to = place_among_all(&saved, &shown, *id, *to);
+                *to = place_among_all(&listed, &shown, *id, *to);
             }
             self.handle_row(ui, projects, event, actions);
             ui.request_repaint();
@@ -1407,11 +1411,12 @@ impl NodeGraphViewState {
             }
             ItemEvent::Move { id, to } => {
                 let mut ids: Vec<_> = projects.saved.iter().map(|p| p.id).collect();
+                let offset = usize::from(!projects.default_deleted);
                 if let Some(from) = ids.iter().position(|&v| v == id)
-                    && (1..=ids.len()).contains(&to)
+                    && (offset..offset + ids.len()).contains(&to)
                 {
                     ids.remove(from);
-                    ids.insert(to - 1, id);
+                    ids.insert(to - offset, id);
                     actions.push(NodeGraphAction::Reorder(ids));
                 } else {
                     self.sidebar.message = Some(words::FIXED);
@@ -1432,7 +1437,8 @@ impl NodeGraphViewState {
                         self.sidebar.prompt = Some(Prompt::Export(Box::new(saved)));
                     }
                     Command::Delete => {
-                        if id == self.current_plan_id()
+                        if (id != 0 && id == self.current_plan_id())
+                            || self.sidebar.running.as_ref().is_some_and(|p| p.id == id)
                             || projects.active.as_ref().is_some_and(|p| p.id == id)
                             || !project.unresolved.is_empty()
                         {
@@ -1627,7 +1633,8 @@ impl NodeGraphViewState {
         project: Box<Project>,
         actions: &mut Vec<NodeGraphAction>,
     ) {
-        let question = tr!(words::DELETE_QUESTION, name = &project.name).to_string();
+        let name = if project.id == 0 { words::DEFAULT_NAME.to_string() } else { project.name.clone() };
+        let question = tr!(words::DELETE_QUESTION, name = &name).to_string();
         let id = project.id;
         if crate::confirm::ask(ui, cx.theme, DIALOG, &question, Some(&words::DELETED.to_string()), &words::REMOVE.to_string()) {
             actions.push(NodeGraphAction::DeleteWorkflow(project));
@@ -1682,6 +1689,12 @@ impl NodeGraphViewState {
             }
             NodeGraphAction::DeleteWorkflow(p) => {
                 if core.delete_workflow(&p).is_ok() {
+                    if p.id == 0 && self.current_plan_id() == 0 {
+                        let projects = flow.projects(controller, true);
+                        if let Some(first) = projects.saved.first() {
+                            self.open_plan(first.id, &projects);
+                        }
+                    }
                     self.sidebar.undo = true;
                     self.sidebar.message = Some(words::DELETED);
                     self.sidebar.rows.0.focus_row(self.current_plan_id());

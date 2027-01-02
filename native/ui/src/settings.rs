@@ -1921,6 +1921,7 @@ impl App for SettingsApp {
             } else {
                 let default = astarot_core::controller::messages::plan::Project::from_config(&self.config);
                 let p = Projects {
+                    default_deleted: false,
                     default,
                     active: None,
                     local_stands_in: false,
