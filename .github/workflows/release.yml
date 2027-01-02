@@ -146,6 +146,7 @@ jobs:
         shell: pwsh
         run: |
           $installer = "build/windows-output/ASTAROT_$($env:VERSION)_x64-setup.exe"
+          # Staging gives both build outputs their public versioned Windows names.
           python tools/release_candidate.py stage build/release-candidate --platform windows --commit $env:CANDIDATE_COMMIT --asset build/windows-output/ASTAROT.zip --asset $installer
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/release_candidate.py verify build/release-candidate --platform windows --commit $env:CANDIDATE_COMMIT

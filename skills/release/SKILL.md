@@ -43,7 +43,7 @@ git worktree add ../<repository-name>-release-<X.Y> -b <work-branch> origin/rele
 After that, changes reach `release/X.Y` only through pull requests into it. The sections named below are in `release-candidates.md`.
 
 1. **Bring in `main`** before the version bump of every beta and of `X.Y.0`, by "Bring main into the release branch". It has the checks before and after the merge, and the two exceptions. A patch takes only its fix instead, by "Urgent fixes to a published version". A fix lands on `main` first, except by the first exception.
-2. **Bump the version** by step 1 of "Build the candidates". A stable release or a patch also gets its `CHANGELOG.md` section there: read the new section and stderr's list of rule-assigned labels for unscoped commits, fix unclear summaries or ill-fitting auto-assigned labels in the file, keep valid explicit commit scopes as written, and leave already-published sections untouched ("What goes where" in `CONTRIBUTING.md`). A beta goes neither in `CHANGELOG.md` nor in `docs/release-notes/`.
+2. **Bump the version** without mixing in code changes. Submit code changes separately to `main`. Follow step 1 of "Build the candidates". A stable release or a patch also gets its `CHANGELOG.md` section there: read the new section and stderr's list of rule-assigned labels for unscoped commits, fix unclear summaries or ill-fitting auto-assigned labels in the file, keep valid explicit commit scopes as written, and leave already-published sections untouched ("What goes where" in `CONTRIBUTING.md`). A beta goes neither in `CHANGELOG.md` nor in `docs/release-notes/`.
 3. **Write the notes** of a stable release or a patch with the release-notes skill, and commit them as `docs(release): add the X.Y.Z release notes`.
 4. **Open the pull request** into `release/X.Y`, with the changes it includes, what you checked and what needs a decision. Merge it with a merge commit after the maintainer has reviewed it. The `CHANGELOG.md` section links to the commits on the branch, so do not use squash or rebase.
 
@@ -76,6 +76,11 @@ gh api 'repos/{owner}/{repo}/releases?per_page=10' \
 
 ## 4. Before publishing
 
+Run [both checks](../../docs/internals/release-candidates.md#decide-whether-to-publish) for every beta, stable release and patch before proceeding.
+
+- Fetch the branches and inspect the actual diff from `main` to the candidate commit, including version bumps and merge resolutions. For any code change beyond version fields and documentation that is missing from `main`, stop publication until a separate pull request lands it on `main` and you verify the result.
+- Read every package name in `.assets[].name` from the draft's `candidate-windows.json` and `candidate-linux.json`. Check the OS and CPU architecture against the build target. If either is missing or wrong, stop and rebuild the affected packages and draft before publishing.
+
 1. Replace the body with the notes: `docs/release-notes/X.Y.Z.md` for a stable release, and for a beta, the notes written with the steps of the release-notes skill (see 9).
 
    ```sh
@@ -94,7 +99,7 @@ The maintainer publishes. When you are asked to publish, publish with a PATCH th
 
 ## 6. After publishing
 
-Immediately after publishing a stable release or patch, open a pull request into `main` with the version bump, this version's `CHANGELOG.md` section and `docs/release-notes/X.Y.Z.md` from `release/X.Y`. Follow [Check after publishing](../../docs/internals/release-candidates.md#check-after-publishing) and verify all three on `main` after the merge. Skip this pull request for betas.
+Immediately after publishing a stable release or patch, open a pull request into `main` with the version bump, this version's `CHANGELOG.md` section and `docs/release-notes/X.Y.Z.md` from `release/X.Y`. Follow [Check after publishing](../../docs/internals/release-candidates.md#check-after-publishing) and fetch `origin/main` after the merge. Record its commit and the results for the version, the single matching changelog section and the release notes. If any check fails, report the missing or mismatched content, correct it by pull request and repeat all three checks. Skip this pull request for betas.
 
 For every release, without waiting for the merge, check the four points in "Check after publishing" in `release-candidates.md`: the tag's commit, `releases/latest`, the version the update-check Worker returns, and the names and number of the assets. If anything differs, fix it or tell the maintainer.
 

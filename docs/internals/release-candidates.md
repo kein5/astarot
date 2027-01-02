@@ -51,7 +51,7 @@ The betas (`X.Y.0-beta.N`) and the stable release (`X.Y.0`) ship what is on `mai
    git log --no-merges --oneline --cherry-pick --right-only origin/main...origin/release/X.Y
    ```
 
-   Version bumps and other release preparation may stay in the list. So may a change that went to `main` in a pull request of its own before an earlier merge of `main`; compare its contents. Take anything else back to `main` first (exception 1).
+   Inspect the diff of each commit, including version bumps. Only version fields, their generated copies and documentation qualify as release preparation. If a separate pull request already brought a change to `main`, compare the contents to confirm it. Take anything else back to `main` first (exception 1).
 2. Cut a working branch from `origin/release/X.Y`, for example `chore/merge-main-into-release-X.Y`, and run `git merge --no-ff origin/main` on it. When files conflict, take `main`'s version, but keep the version number and the release preparation of `release/X.Y`.
 3. Run `git diff origin/main HEAD` and check that only the version number and release preparation differ.
 4. Open a pull request into `release/X.Y`. In its description, list the pull requests it brings in (`git log --first-parent --merges --format=%s origin/release/X.Y..origin/main`) and the files that need a code owner review. The check `code-owner-label` fails until the code owner adds the label `code-owner-approved` ([CONTRIBUTING.md](../../CONTRIBUTING.md#pull-requests)). Merge it with a merge commit, then bump the version in a separate pull request ([Build the candidates](#build-the-candidates)).
@@ -60,7 +60,7 @@ The merge before the stable release can bring in changes that no beta has carrie
 
 There are two exceptions. When you use one, say so in the pull request, with the reason.
 
-1. **A change goes into `release/X.Y` first.** This is allowed for a change that the version in preparation needs, such as a fix for a problem found while checking its candidates or the previous beta. Take the change to `main` before the next merge of `main`, or that merge can conflict with it or drop it. Either merge `release/X.Y` into `main` through a pull request, or put the same commits on `main` in a pull request of their own.
+1. **A change goes into `release/X.Y` first.** This is allowed for a change that the version in preparation needs, such as a fix for a problem found while checking its candidates or the previous beta. Merge the fix into `main` in a separate pull request before publishing and before bringing `main` into the release branch again. Otherwise the next merge can conflict with the fix or drop it.
 2. **Only selected changes come from `main`.** This is for when `main` holds work that must not ship in the version. Leave `main` out, and take only the changes the version needs onto `release/X.Y` with `git cherry-pick -x`. Patches (`X.Y.Z`) to a published version always work this way, with the steps in [Urgent fixes to a published version](#urgent-fixes-to-a-published-version), until the next minor series' stable release ships.
 
 ### Urgent fixes to a published version
@@ -194,6 +194,26 @@ To change keys, release a version that carries the new public key in the app, si
 The app starts the installer with `/P /UPDATE /R /ARGS …` (apps up to 0.5 also pass `/EDITION=cpu` or `/EDITION=gpu`, which the installer does not read; #288). In this case it skips the language page, does not write `installer_language.txt` (so the app's language setting does not change) and does not recreate the shortcuts. Downloading the ZIP, checking the hash, the staged replacement and restoring after a failure are the same as in a normal installation. The silent tests in `installer-update-tests.yml` include an update with `/UPDATE`.
 
 ## Decide whether to publish
+
+For every beta, stable release and patch, check the code and package names before publishing.
+
+1. Keep code out of the version bump commit. After fetching the branches, set `candidate` to the full commit ID recorded in both manifests. Verify it is still the tip of the release branch. Inspect the changes introduced on the release branch, including merge resolutions, then compare the two tips.
+
+   ```sh
+   git fetch origin
+   git rev-parse origin/release/X.Y
+   git diff "origin/main...$candidate"
+   git diff origin/main "$candidate"
+   ```
+
+   Check each change beyond version fields, their generated copies and documentation. Look inside mixed files such as lockfiles and review tools, workflows, installer scripts and update manifest generation. Ignore later work confined to `main`. If any code in the release is missing from `main`, stop. Merge it into `main` in a separate pull request and repeat the comparison. Rebuild the candidates and draft if the release commit changes.
+2. In the final draft, read the actual package names from both candidate manifests. Run this in the directory containing the downloaded manifests.
+
+   ```sh
+   jq -r '.platform as $os | .assets[] | [$os, .name] | @tsv' candidate-windows.json candidate-linux.json
+   ```
+
+   Check every package against its build target. Windows x64 names must contain `-windows-x64` and Linux x64 names must contain `-linux-x64`. Check the ZIP and installer separately. If a name omits the OS or CPU architecture or gives the wrong one, stop. Fix the naming at the source, rebuild and verify the signed draft again. Renaming an upload alone can break the installer's download URL or the updater manifest.
 
 Start the [candidate acceptance record](platform-verification.md#candidate-acceptance-record) when the draft is ready. Before testing, the tester computes and records the SHA-256 of each package they run. Record the manifest hash for other packages and mark their real-PC checks as unchecked or not applicable. Keep the Windows and Linux checks below as the baseline from [#516](https://github.com/kein5/astarot/issues/516). For a stable release, including a patch, compare the candidate with the previous stable release. Require a pass on real hardware for each changed area on each affected supported platform. Include changes specific to a package format even if CI normally covers that format.
 
@@ -329,7 +349,13 @@ Immediately after publishing a stable release or patch, open a pull request into
 
 1. On a branch from `main`, set the version in `native/app/Cargo.toml` to the one at the published tag `vX.Y.Z`. Run `python tools/update_version.py` to update the other files that carry the version.
 2. Copy the release notes and insert only the published section into `CHANGELOG.md` in descending version order. Preserve the other sections on `main`. You can include the support matrix update in this pull request.
-3. After the merge, check that `main` has the published version, exactly one matching changelog section and the same release notes as the tag.
+3. After the merge, run `git fetch origin --tags` and record `git rev-parse origin/main`. Check the fetched commit itself and record each result.
+
+   - Read `git show origin/main:native/app/Cargo.toml`. Verify the package version and its generated copies match the published version.
+   - Read `git show origin/main:CHANGELOG.md`. Find exactly one heading for this version and compare the whole section with the published tag.
+   - Confirm `docs/release-notes/X.Y.Z.md` exists on both the tag and `origin/main` with `git show <ref>:docs/release-notes/X.Y.Z.md` for each ref. Compare the contents. A diff can be empty when both copies are missing. If the tag lacks the file, compare against the published English release body and record the discrepancy.
+
+   Mark the return complete only when all three checks pass. Correct missing or mismatched content by pull request into `main` and repeat the checks after it merges.
 
 For every release, including betas, check these four points as soon as it goes live, without waiting for a merge.
 
@@ -548,7 +574,7 @@ flowchart TD
    git log --no-merges --oneline --cherry-pick --right-only origin/main...origin/release/X.Y
    ```
 
-   版上げなどのリリース準備のコミットは残っていて構いません。前に`main`を取り込むより先に、別のPRで`main`へ入れた変更も残ることがあるので、中身を見比べます。それ以外のコミットがあれば、先に`main`へ戻します（例外の1）。
+   版上げを含め、各コミットの差分を読みます。リリース準備として残せるのは版番号とその生成先、文書の変更だけです。前に`main`を取り込むより先に、別のPRで`main`へ入れた変更も残ることがあるので、中身を見比べます。それ以外のコミットがあれば、先に`main`へ戻します（例外の1）。
 2. `origin/release/X.Y`から作業ブランチ（例：`chore/merge-main-into-release-X.Y`）を切り、そこで`git merge --no-ff origin/main`を実行します。競合したファイルは`main`の内容にします。ただし、版番号とリリース準備の変更は`release/X.Y`のものを残します。
 3. `git diff origin/main HEAD`で、違いが版番号とリリース準備の変更だけであることを確かめます。
 4. `release/X.Y`へのPRを出します。本文には、取り込むPRの一覧（`git log --first-parent --merges --format=%s origin/release/X.Y..origin/main`）と、コードオーナーのレビューが要るファイルを書きます。検査`code-owner-label`は、コードオーナーがラベル`code-owner-approved`を付けるまで失敗します（[CONTRIBUTING.md](../../CONTRIBUTING.md#プルリクエスト)）。マージコミットで統合したあと、版上げは別のPRで行います（[候補を作る](#候補を作る)）。
@@ -557,7 +583,7 @@ flowchart TD
 
 例外は次の2つです。使うときはPRにそのことと理由を書きます。
 
-1. **変更を先に`release/X.Y`へ入れる。** 準備中の版に要る変更に限ります。たとえば、その版の候補や前のベータ版を確かめていて見つかった問題の修正です。次に`main`を取り込むより前に、その変更を`main`にも入れます。入れないまま取り込むと、競合したり、その変更が消えたりすることがあります。入れ方は、`release/X.Y`をPRで`main`へマージするか、同じコミットを別のPRで`main`へ入れるかのどちらかです。
+1. **変更を先に`release/X.Y`へ入れる。** 準備中の版に要る変更に限ります。たとえば、その版の候補や前のベータ版を確かめていて見つかった問題の修正です。公開する前、かつ次に `main` を取り込む前に、修正を別の PR で `main` にマージします。入れないまま取り込むと、競合したり、その変更が消えたりすることがあります。
 2. **`main`から選んだ変更だけを取り込む。** その版で出してはいけない作業が`main`にあるときの方法です。`main`は取り込まず、その版に要る変更だけを`git cherry-pick -x`で`release/X.Y`へ入れます。公開済みの版へのパッチ（`X.Y.Z`）は、次のマイナー系統の正式版を公開するまで、いつもこの方法です。手順は[公開済みの版を急いで直す](#公開済みの版を急いで直す)にあります。
 
 ### 公開済みの版を急いで直す
@@ -691,6 +717,26 @@ immutable releasesは有効のままにします。設定を切っている間�
 インストーラーはアプリから`/P /UPDATE /R /ARGS …`で起動されます（0.5までのアプリは`/EDITION=cpu`か`/EDITION=gpu`も渡しますが、インストーラーは読みません。#288）。この場合は言語のページを飛ばし、`installer_language.txt`を書かず（アプリの言語の設定を変えない）、ショートカットを作り直しません。ZIPの取得、ハッシュの照合、段階的な置き換え、失敗したときの復元は、通常のインストールと同じです。`installer-update-tests.yml`のサイレント試験に、`/UPDATE`付きの更新を含めています。
 
 ## 公開の条件
+
+ベータ版、正式版、パッチ版のいずれも、公開前にコードと配布ファイル名を確認します。
+
+1. 版上げのコミットにコードの変更を含めません。両方の候補マニフェストに記録されたビルド元のコミット ID 全桁を `candidate` に設定します。ブランチを取得し直し、リリースブランチの先頭がそのコミットと一致することを確かめます。マージ時の競合解消も含め、リリースブランチで加わった変更を調べてから、両ブランチの先頭を比較します。
+
+   ```sh
+   git fetch origin
+   git rev-parse origin/release/X.Y
+   git diff "origin/main...$candidate"
+   git diff origin/main "$candidate"
+   ```
+
+   版番号とその生成先、文書以外の差分を一つずつ確認します。ロックファイル内の別の変更や、ツール、ワークフロー、インストーラー、更新マニフェストの生成処理も対象です。後から `main` だけに入った変更は除きます。リリース側にしかないコード変更があれば公開を止め、別の PR で `main` にマージしてから差分を再確認します。ビルド元のコミットが変わったら候補と下書きを作り直します。
+2. 最終の下書きから両方の候補マニフェストをダウンロードし、保存先で配布ファイルの実名を読み取ります。
+
+   ```sh
+   jq -r '.platform as $os | .assets[] | [$os, .name] | @tsv' candidate-windows.json candidate-linux.json
+   ```
+
+   各ファイル名をビルド対象と照合します。Windows x64 なら `-windows-x64`、Linux x64 なら `-linux-x64` が必要です。ZIP とインストーラーはそれぞれ確認します。OS や CPU アーキテクチャの欠落や誤りがあれば公開を止めます。生成元を直して再ビルドし、署名済みの下書きを再確認します。アップロード時に名前だけ変えると、インストーラーの取得先や更新マニフェストと一致しなくなるおそれがあります。
 
 下書きができたら[配布候補の確認記録](platform-verification.md#配布候補の確認記録)を作ります。確認者は試験に使う配布物のSHA-256を実行前に計算して記録します。それ以外の配布物はマニフェストの値を記録し、実機での確認は未確認か対象外とします。[#516](https://github.com/kein5/astarot/issues/516)で決めたWindowsとLinuxの確認は下の手順どおり続けます。パッチ版を含む正式版では、前の正式版と候補を比べます。変更した領域は、影響を受けるサポート対象の環境ごとに実機での合格が必要です。普段はCIだけで確かめる配布形式でも、その形式に固有の変更があれば実機で確かめます。
 
@@ -826,7 +872,13 @@ gh api repos/{owner}/{repo}/releases/<id> \
 
 1. `main` から作業ブランチを切り、`native/app/Cargo.toml` の版を公開タグ `vX.Y.Z` の版に合わせます。`python tools/update_version.py` でほかのファイルの版も更新します。
 2. リリースノートをコピーします。`CHANGELOG.md` は `main` の既存の節を残し、公開した版の節だけを新しい順に並ぶ位置に挿入します。対応環境の表の更新を同じ PR に含めてもかまいません。
-3. マージ後に `main` の版とリリースノートが公開タグの内容と一致し、同じ変更履歴の節が1つだけあることを確かめます。
+3. マージ後に `git fetch origin --tags` を実行し、`git rev-parse origin/main` の結果を記録します。取得したコミットで次の3点を確認し、それぞれの結果を残します。
+
+   - `git show origin/main:native/app/Cargo.toml` でアプリの版を読み、生成先も含めて公開した版と一致することを確認します。
+   - `git show origin/main:CHANGELOG.md` で該当する版の見出しが一つだけあることを確かめ、節全体を公開タグと照合します。
+   - 公開タグと `origin/main` のそれぞれを `<ref>` に指定して `git show <ref>:docs/release-notes/X.Y.Z.md` を実行し、両方にファイルがあることを確かめて本文を比較します。両方にファイルがなくても差分は空になります。タグにファイルがない場合は公開済みの英語のリリース本文と照合し、タグでの欠落を記録します。
+
+   3点すべてを確認したら、戻し作業を完了とします。不足や不一致は `main` 宛ての PR で修正し、マージ後に再確認します。
 
 ベータ版を含むすべての版で、公開直後に次の4点を確かめます。PR のマージを待つ必要はありません。
 

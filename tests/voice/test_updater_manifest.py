@@ -10,7 +10,8 @@ import pytest
 from tools import updater_manifest
 from tools.updater_manifest import ManifestError, public_key, write
 
-VERSION = "0.4.0"
+VERSION = "0.11.0"
+INSTALLER = f"ASTAROT-{VERSION}-windows-x64-setup.exe"
 APPIMAGE = f"ASTAROT-{VERSION}-linux-x64-release.AppImage"
 ARCHIVE = f"ASTAROT-{VERSION}-linux-x64-release.tar.gz"
 # The copies under the names up to 0.6.x that a release of 0.7.x carries (ADR-014, 2.10).
@@ -48,13 +49,13 @@ class Key:
 
 @pytest.fixture
 def payload(tmp_path):
-    for name in ("ASTAROT_setup.exe", APPIMAGE, ARCHIVE, "ASTAROT.zip", *COPIES):
+    for name in (INSTALLER, APPIMAGE, ARCHIVE, f"ASTAROT-{VERSION}-windows-x64.zip", *COPIES):
         (tmp_path / name).write_bytes(name.encode() * 64)
     return tmp_path
 
 
 def sign_all(key, payload, version=VERSION):
-    key.sign(payload / "ASTAROT_setup.exe", version)
+    key.sign(payload / INSTALLER, version)
     key.sign(payload / APPIMAGE, version)
     key.sign(payload / ARCHIVE, version)
 
@@ -74,7 +75,7 @@ def test_latest_json_points_at_the_release_files(payload):
     assert manifest["version"] == VERSION
     assert manifest["pub_date"] == "2026-11-15T12:00:00Z"
     base = f"https://github.com/kein5/astarot/releases/download/v{VERSION}/"
-    assert manifest["platforms"]["windows-x86_64"]["url"] == base + "ASTAROT_setup.exe"
+    assert manifest["platforms"]["windows-x86_64"]["url"] == base + INSTALLER
     assert manifest["platforms"]["linux-x86_64"]["url"] == base + APPIMAGE
     platforms = manifest["platforms"]
     assert platforms["windows-x86_64-cpui"] == platforms["windows-x86_64"]
@@ -105,13 +106,13 @@ def test_a_forged_signature_with_the_right_key_id_stops_the_draft(payload):
 def test_the_signature_has_to_name_this_version(payload):
     key = Key()
     sign_all(key, payload, version="0.3.0")
-    with pytest.raises(ManifestError, match="does not name version 0.4.0"):
+    with pytest.raises(ManifestError, match="does not name version 0.11.0"):
         write(payload, VERSION, key=key.pair)
 
 
 def test_unsigned_or_missing_files_stop_the_draft(payload):
     key = Key()
-    key.sign(payload / "ASTAROT_setup.exe", VERSION)
+    key.sign(payload / INSTALLER, VERSION)
     with pytest.raises(ManifestError, match="has no .sig"):
         write(payload, VERSION, key=key.pair)
     # The copy under the name up to 0.6.x does not stand in for the AppImage.
